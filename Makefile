@@ -9,7 +9,7 @@ test-all:        ## everything that needs no keys
 canaries:        ## do the upstream bugs still reproduce on the pinned OpenMinion?
 	uv run pytest -m canary
 
-chaos:           ## the benchmark: 1,000 jobs x 3 seeds x 4 arms over a replayed week, on a simulated clock (offline, about 50 min)
+chaos:           ## the benchmark: 1,000 jobs x 3 seeds x 4 arms over a replayed week, on a simulated clock (offline, about 85 min)
 	uv run python -m outlast.chaos --jobs 1000 --seeds 1,2,3 --steps 3 --provider replay --clock-speed 300 --parallel 4
 
 chaos-smoke:     ## the same, small: 40 jobs, one seed (offline, about a minute)
