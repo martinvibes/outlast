@@ -1,8 +1,11 @@
 # Live runs: Groq and Cortensor Portal
 
-Everything in this repository runs offline with no keys. This page is for the runs that need a real provider. As of 2026-12-18 **none of them has been run**: the results pages for them do not exist yet, and nothing in the repository stands in for them.
+Everything in this repository runs offline with no keys. This page is for the runs that need a real provider. A provider that has been run has a results page, listed in the [README](../../README.md); nothing in the repository stands in for a run that was not made.
 
 ## Keys
+
+- Cortensor Portal: sign up at https://portal.cortensor.network and use "Create API key" in the Portal. The secret is shown once. The plan is free.
+- Groq: https://console.groq.com/keys. On Groq's free plan this measurement cannot run: see [Groq](#groq-on-its-free-plan).
 
 ```bash
 cp .env.example .env        # .env is in .gitignore; never commit it
@@ -18,7 +21,24 @@ Each provider gets its own OpenMinion home inside the run folder. Your own OpenM
 | `portal` | `cortensor-portal` | `oss-20b` | `CORTENSOR_API_KEY` | 900 s |
 | `portal-gemma4` | `cortensor-portal` | `gemma4` | `CORTENSOR_API_KEY` | 900 s |
 
-Groq serves the same open weights as the Portal's `oss-20b`. It is the control: what Groq gets right and the Portal does not is the network, not the model.
+Groq serves the same open weights as the Portal's `oss-20b`. It was meant as the control: what Groq gets right and the Portal does not is the network, not the model.
+
+## The Portal's request allowance
+
+The Portal's free plan allows **100 requests in any 2 hours and 1,000 in any 7 days**. Requests that fail count; a request refused for the allowance (HTTP 429) does not. These numbers and rules are in the text of the Portal's own web app (its usage and plan pages, read 2026-12-19); the documentation pages we read do not give them.
+
+A run that meets the allowance measures the allowance, not the network. So the two commands below pace themselves to it:
+
+- Every model request is noted in a record, `runs/quota/api.cortensor.app.log`, which every run from this folder shares (`--quota-dir` puts it elsewhere). A run keeps to 95 requests in any 2 hours and 950 in any 7 days.
+- Before a plain-script brief and before every turn attempt of a job, the run waits until the requests fit. The report says how long it waited and leaves that waiting out of its times.
+- If the provider refuses a request with 429 all the same, every run holds for as long as the reply's `Retry-After` says (ten minutes when it names no time). A plain-script brief that met such a refusal is left out of the report's table, and the report says so.
+- When there is no room for more than three hours (the weekly allowance is used up), the command stops with exit code 3. The same command typed again later goes on from there.
+
+One turn is two requests here, so the allowance is about 47 turn attempts in 2 hours. Plan a run in hours.
+
+## Groq, on its free plan
+
+It cannot run this. Groq refused every answer request as too large (HTTP 413): OpenMinion sends about 45,000 bytes for a turn, which is more than the free plan's 8,000 tokens a minute. Record and reasons: [docs/results/live-groq.md](../results/live-groq.md). With a larger allowance the commands below are unchanged; that has not been tried.
 
 ## 1. Does the provider answer? (one request, seconds)
 
@@ -33,15 +53,17 @@ Exit 0 and `preflight: <model> is offered` means the key works and the model is 
 ## 2. The five-turn brief, as a plain script and as an Outlast job
 
 ```bash
-uv run python -m examples.long_brief --provider groq --runs 20 --out runs/long_brief/groq
-uv run python -m examples.long_brief --provider portal --runs 20 --out runs/long_brief/portal
-uv run python -m examples.long_brief --provider portal-gemma4 --runs 20 --out runs/long_brief/portal-gemma4
+uv run python -m examples.long_brief --provider portal --runs 6 --budget 12 --out runs/long_brief/portal
+uv run python -m examples.long_brief --provider portal-gemma4 --runs 4 --budget 12 --out runs/long_brief/portal-gemma4
+uv run python -m examples.long_brief --provider groq --runs 20 --out runs/long_brief/groq   # needs more than Groq's free plan
 ```
+
+`--runs` and `--budget` are sized to the allowance: `--budget 12` lets a turn of the job be tried 12 times (the default is 60), so one brief can cost at most 120 requests.
 
 - Live, two ways are run by default: `one_shot` (five turns in a row, the first failure ends it) and `durable` (the same five turns as an Outlast job). Add `--modes one_shot,restart,durable` to also run the restart loop; on a failing provider it makes many requests.
 - Every model request goes through a local counting relay, so the report's request counts, failure causes and request times are what was on the wire.
 - A run can be stopped with Ctrl-C and continued: the commands above name their folder with `--out`, so the same command typed again carries on where it stopped. (Without `--out` every run gets a new folder named after the time, and the stop message says which `--out` to add.) A run folder refuses to continue under different settings.
-- Requests: a brief is five turns of two requests each on the lean profile, so 20 briefs cost at least 200 requests per way, plus one turn for every failure in the durable way. On the Portal, whose public statistics show a median request time of about 18 s and a tail past 400 s, plan for hours, not minutes.
+- Requests: a brief is five turns of two requests each on the lean profile, so a brief that finishes costs at least 10 requests, plus two for every turn that is tried again. An answer request to the Portal took 70 to 100 seconds in the first runs.
 - Output: `report.md` and `report.json` in the run folder. `runs/` is not committed. To publish a result, copy `report.md` to `docs/results/long-brief-<provider>.md` and `report.json` beside it.
 
 ## 3. Reading accuracy on the 30 farm messages

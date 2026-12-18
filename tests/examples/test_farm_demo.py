@@ -41,7 +41,11 @@ def test_staff_are_told_what_happened_to_each_report(played):
 def test_the_stand_in_failed_requests_and_turns_were_tried_again(played):
     result = played.result
     assert result["requests"]["failed"] > 0
-    assert result["turns"]["attempted"] > result["turns"]["ok"] == 17  # 9 first readings, 8 second
+    # 9 first readings and 8 second ones make 17 answers. The office works on two reports at
+    # once, so when it is killed up to two turns may have answered without being saved yet,
+    # and those answer again afterwards (seen once, on 2026-12-19). A saved turn never does.
+    assert 17 <= result["turns"]["ok"] <= 19 and result["repeated_after_kill"] == 0
+    assert result["turns"]["attempted"] > result["turns"]["ok"]
 
 
 LEDGER_COLUMNS = "(job_key, seq, day, kind, pen, quantity, reading, recorded_at)"

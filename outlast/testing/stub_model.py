@@ -24,6 +24,7 @@ class StubReply:
     tool_arguments: dict | None = None  # reply with a tool call instead of text
     tool_name: str | None = None        # which tool; default: the one the request forces
     delay: float = 0.0
+    headers: dict[str, str] | None = None  # extra reply headers of a failure, such as Retry-After
 
 
 Script = Callable[[dict], StubReply]
@@ -158,6 +159,7 @@ class StubModel:
                     self._json(
                         reply.status,
                         {"error": {"message": reply.content or "stub failure", "type": "stub_error"}},
+                        reply.headers,
                     )
                     return
                 message = _message(body, reply)
@@ -197,11 +199,13 @@ class StubModel:
                 self.wfile.write(b"data: [DONE]\n\n")
                 self.close_connection = True
 
-            def _json(self, code: int, obj: dict) -> None:
+            def _json(self, code: int, obj: dict, headers: dict[str, str] | None = None) -> None:
                 raw = json.dumps(obj).encode()
                 self.send_response(code)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(raw)))
+                for name, value in (headers or {}).items():
+                    self.send_header(name, value)
                 self.end_headers()
                 self.wfile.write(raw)
 

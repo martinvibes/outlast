@@ -16,6 +16,11 @@ every turn properly and fails requests on purpose: at a flat rate, or at the rat
 hour of Cortensor's public Portal statistics per brief. Nothing offline is timed, so
 nothing is said about durations there.
 
+A provider with a request allowance (the Portal's free plan: 100 in any 2 hours) is given
+as a `Quota`. The run then waits for room before a plain-script brief and before every
+turn attempt of the job, so that no request is refused for the allowance, and its report
+leaves that waiting out of the times.
+
 A run folder holds home/ (an OpenMinion home of its own), relay.jsonl, results.jsonl,
 jobs.db, run.json, report.json and report.md. Running the same command again continues
 it: a brief that has its result line is not run again, and a job that was under way goes
@@ -37,7 +42,14 @@ from typing import Any
 
 import httpx
 
-from examples.long_brief.brief import BRIEFS_SQL, METHOD, STEPS, register, run_one_shot
+from examples.long_brief.brief import (
+    BRIEFS_SQL,
+    METHOD,
+    STEPS,
+    TURN_REQUESTS,
+    register,
+    run_one_shot,
+)
 from examples.long_brief.competent import competent
 from examples.long_brief.profiles import OFFLINE_KEY, Profile, build_home, check_key
 from examples.long_brief.topics import TOPICS
@@ -48,6 +60,7 @@ from outlast.report import render as render_store
 from outlast.report import spread, summarize
 from outlast.service import JobService
 from outlast.store import JobStore
+from outlast.testing.quota import Quota, waited_words
 from outlast.testing.relay import Relay
 from outlast.testing.stub_model import StubModel
 from outlast.worker import Worker
@@ -58,6 +71,9 @@ STATS = Path(__file__).resolve().parents[2] / "research" / "portal-stats-7d-2026
 OFFLINE_CLOCK = 600.0  # waits between tries are 600 times shorter offline; outcomes do not depend on it
 SENDER = "long_brief.runner"
 _FINAL = ("DONE", "DEAD", "REJECTED", "CANCELLED")
+BRIEF_REQUESTS = TURN_REQUESTS * len(STEPS)  # the most a plain-script brief sends
+PATIENCE = 3 * 3600.0  # at a brief's start, a longer wait for the allowance stops the run instead
+_SET_ASIDE = ("one_shot", "restart")  # ways in which one refusal for the allowance decides the brief
 _BANDS = ((0.05, "under 5 %"), (0.5, "5 to 50 %"), (0.6, "50 to 60 %"), (1.01, "60 % and more"))
 
 
@@ -93,7 +109,8 @@ def _fail_rates(fail: str, runs: int) -> list[float]:
 
 
 def _settings(profile: Profile, *, runs: int, modes: tuple[str, ...] | None, upstream: str | None, lean: bool,
-              fail: str, seed: int, reply: str, budget: int, clock_speed: float | None) -> dict[str, Any]:
+              fail: str, seed: int, reply: str, budget: int, clock_speed: float | None,
+              allowance: str | None = None) -> dict[str, Any]:
     live = not profile.offline
     if modes is None:
         modes = ("one_shot", "durable") if live else MODES
@@ -118,7 +135,7 @@ def _settings(profile: Profile, *, runs: int, modes: tuple[str, ...] | None, ups
         "provider": "built-in stub" if built_in else ("given with --upstream" if upstream else "the profile's"),
         "runs": runs, "modes": [mode for mode in MODES if mode in modes], "lean": lean, "fail": fail,
         "seed": seed, "reply": reply, "budget": budget, "clock_speed": float(clock_speed),
-        "turn_timeout": profile.turn_timeout, "openminion": version("openminion"),
+        "turn_timeout": profile.turn_timeout, "openminion": version("openminion"), "allowance": allowance,
     }
 
 
@@ -169,12 +186,15 @@ def _one_shot(topic: str, key: str, timeout: float) -> dict[str, Any]:
     }
 
 
-def _restart(topic: str, key: str, timeout: float, *, turn_budget: int, clock: Clock, rng: random.Random) -> dict[str, Any]:
+def _restart(topic: str, key: str, timeout: float, *, turn_budget: int, clock: Clock, rng: random.Random,
+             room: Any = None) -> dict[str, Any]:
     began = time.monotonic()
     backoff = Backoff()
     tries = turns_ok = turn_attempts = 0
     while True:
         tries += 1
+        if room is not None:
+            room(BRIEF_REQUESTS)
         got = run_one_shot(topic, key=f"{key}-try{tries}", timeout=timeout)
         turns_ok += got["turns_done"]
         turn_attempts += got["turns_done"] + (not got["ok"])
@@ -208,16 +228,21 @@ def _durable(topic: str, key: str, *, service: JobService, store: JobStore) -> d
 
 def run(profile: Profile, *, runs: int, out: Path, modes: tuple[str, ...] | None = None, upstream: str | None = None,
         lean: bool = True, fail: str = "none", seed: int = 1, reply: str = "plain", budget: int = MODEL_ATTEMPTS,
-        clock_speed: float | None = None) -> dict[str, Any]:
+        clock_speed: float | None = None, quota: Quota | None = None) -> dict[str, Any]:
     """Run, or continue, the measurement in `out` and return its report.
 
     `upstream` sends the requests to that base URL in place of the profile's provider (or
     of the built-in stub). `fail` is "none", "replay" or "flat:<share>" and `reply` is
     "plain" or "respond": both shape the built-in stub only. `budget` is the attempts one
     turn of the job may use; the retry loop may use budget x 5 turn attempts in all.
+
+    `quota` is the provider's request allowance. The run waits for room in it; when at a
+    brief's start there is none for longer than PATIENCE, it raises QuotaSpent, and the
+    same call made later goes on from there.
     """
     settings = _settings(profile, runs=runs, modes=modes, upstream=upstream, lean=lean, fail=fail, seed=seed,
-                         reply=reply, budget=budget, clock_speed=clock_speed)
+                         reply=reply, budget=budget, clock_speed=clock_speed,
+                         allowance=quota.words() if quota is not None else None)
     check_key(profile)  # before a folder is made or a request sent
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -232,7 +257,7 @@ def run(profile: Profile, *, runs: int, out: Path, modes: tuple[str, ...] | None
     with ExitStack() as stack:
         stub = stack.enter_context(StubModel()) if settings["provider"] == "built-in stub" else None
         target = stub.url if stub is not None else (upstream or profile.upstream)
-        relay = stack.enter_context(Relay(target, log_path=out / "relay.jsonl"))
+        relay = stack.enter_context(Relay(target, log_path=out / "relay.jsonl", quota=quota))
         env = build_home(profile, out / "home", base_url=relay.url, lean=lean)
         before = {name: os.environ.get(name) for name in env}
         stack.callback(lambda: [os.environ.pop(name, None) if value is None else os.environ.__setitem__(name, value)
@@ -243,7 +268,13 @@ def run(profile: Profile, *, runs: int, out: Path, modes: tuple[str, ...] | None
         stack.callback(store.close)
         store.connection().execute(BRIEFS_SQL)
         registry = Registry()
-        register(registry, timeout=profile.turn_timeout, clock=clock, budget=budget)
+
+        def room(need: int) -> None:  # at a brief's start: stop the run sooner than sleep for days
+            if quota is not None:
+                quota.wait(need, patience=PATIENCE)
+
+        register(registry, timeout=profile.turn_timeout, clock=clock, budget=budget,
+                 before_turn=(lambda: quota.wait(TURN_REQUESTS)) if quota is not None else None)
         worker = Worker(store, registry, pool_size=1, poll_interval=0.02, seed=seed)
         worker.start()
         stack.callback(worker.stop, 5.0)
@@ -258,14 +289,20 @@ def run(profile: Profile, *, runs: int, out: Path, modes: tuple[str, ...] | None
                     stub.script = competent(fail_rate=rates[index], seed=f"{seed}:{key}",
                                             through_respond=reply == "respond")
                 relay.label = f"{mode}:{key}"
+                waited, mark = (quota.waited if quota is not None else 0.0), len(relay.seen)
                 if mode == "one_shot":
+                    room(BRIEF_REQUESTS)
                     line = _one_shot(topic, key, profile.turn_timeout)
                 elif mode == "restart":
                     line = _restart(topic, key, profile.turn_timeout, turn_budget=budget * len(STEPS),
-                                    clock=clock, rng=rng)
+                                    clock=clock, rng=rng, room=room)
                 else:
+                    room(TURN_REQUESTS)
                     line = _durable(topic, key, service=service, store=store)
                 line = {"key": key, "mode": mode, "hour_fail_rate": rates[index], **line}
+                if quota is not None:
+                    line["quota_wait"] = round(quota.waited - waited, 3)
+                    line["quota_refused"] = sum(request.status == 429 for request in relay.seen[mark:])
                 with (out / "results.jsonl").open("a") as results:
                     results.write(json.dumps(line) + "\n")
 
@@ -309,6 +346,13 @@ def _failed_requests(seen: list[dict[str, Any]]) -> dict[str, int]:
     return failed
 
 
+def _failed_by_kind(seen: list[dict[str, Any]]) -> dict[str, int]:
+    """How many requests of each kind failed, whatever the failure."""
+    failed = Counter(str(request.get("kind")) for request in seen
+                     if request.get("error") or request.get("status") is None or request["status"] >= 400)
+    return dict(sorted(failed.items()))
+
+
 def _band(rate: float) -> str:
     return next(name for limit, name in _BANDS if rate < limit)
 
@@ -324,12 +368,17 @@ def build_report(out: Path) -> dict[str, Any]:
 
     modes: dict[str, Any] = {}
     for mode in settings["modes"]:
-        mine = [line for line in results if line["mode"] == mode]
-        requests = seen.get(mode, [])
+        every = [line for line in results if line["mode"] == mode]
+        # A plain script that the provider refused for the allowance says nothing about the provider.
+        aside = {line["key"] for line in every if mode in _SET_ASIDE and line.get("quota_refused")}
+        mine = [line for line in every if line["key"] not in aside]
+        requests = [request for request in seen.get(mode, [])
+                    if str(request.get("label", "")).partition(":")[2] not in aside]
         completed = sum(line["ok"] for line in mine)
         answered = [request["seconds"] for request in requests if request.get("status") == 200 and not request.get("error")]
         modes[mode] = {
             "briefs": len(mine),
+            "set_aside": len(aside),
             "completed": completed,
             "completion_rate": round(completed / len(mine), 4) if mine else None,
             "ended_by": dict(sorted(Counter(str(line["error_type"]) for line in mine if not line["ok"]).items())),
@@ -338,8 +387,10 @@ def build_report(out: Path) -> dict[str, Any]:
             "requests": len(requests),
             "requests_per_completed_brief": round(len(requests) / completed, 1) if completed else None,
             "requests_failed": _failed_requests(requests),
+            "requests_failed_by_kind": _failed_by_kind(requests),
             "requests_by_kind": dict(sorted(Counter(str(request.get("kind")) for request in requests).items())),
-            "seconds": spread([line["seconds"] for line in mine if line["ok"]]) if settings["live"] else None,
+            "seconds": spread([line["seconds"] - line.get("quota_wait", 0.0) for line in mine if line["ok"]])
+            if settings["live"] else None,
             "request_seconds": spread(answered) if settings["live"] else None,
         }
         if mode == "restart":
@@ -355,7 +406,8 @@ def build_report(out: Path) -> dict[str, Any]:
                 mine = [line for line in results if line["mode"] == mode and _band(line["hour_fail_rate"]) == name]
                 row[mode] = {"briefs": len(mine), "completed": sum(line["ok"] for line in mine)}
             by_share.append(row)
-    return {"settings": settings, "modes": modes, "by_share_of_requests_failing": by_share}
+    return {"settings": settings, "modes": modes, "by_share_of_requests_failing": by_share,
+            "quota_wait_seconds": round(sum(line.get("quota_wait", 0.0) for line in results), 3)}
 
 
 _NAMES = {"one_shot": "plain script", "restart": "script in a retry loop", "durable": "Outlast job"}
@@ -386,6 +438,16 @@ def render(report: dict[str, Any]) -> str:
         f"{settings['budget'] * len(STEPS)} turn attempts for a brief; a turn may take {settings['turn_timeout']:.0f} s.",
         "- Every request passed through a counting relay on 127.0.0.1; the numbers of requests are its.",
     ]
+    if settings.get("allowance"):
+        waited = report["quota_wait_seconds"]
+        lines.append(
+            f"- Paced to the provider's request allowance: at most {settings['allowance']}. "
+            + (f"The run waited {waited_words(waited)} for room; that waiting is left out of the times below."
+               if waited >= 1 else "The run did not have to wait for room."))
+        aside = sum(modes[mode]["set_aside"] for mode in modes)
+        if aside:
+            lines.append(f"- {aside} brief{' ' if aside == 1 else 's '}met a refusal for the allowance (429) as a "
+                         f"plain script and {'is' if aside == 1 else 'are'} left out of the table.")
     if not settings["live"]:
         lines += [
             f"- Offline: a stub model answers every turn properly. Failures: {fail} (seed {settings['seed']}); "
@@ -416,9 +478,9 @@ def render(report: dict[str, Any]) -> str:
     lines += ["| " + " | ".join(head) + " |", "|" + " --- |" * len(head)]
     for kind in kinds:
         lines.append("| " + " | ".join([kind.replace("_", " "), *(str(modes[mode]["requests_failed"][kind]) for mode in modes)]) + " |")
-    lines.append("| " + " | ".join(
-        ["requests by kind", *(", ".join(f"{k}: {v}" for k, v in modes[mode]["requests_by_kind"].items()) or "none"
-                               for mode in modes)]) + " |")
+    for title, name in (("requests by kind", "requests_by_kind"), ("failed requests by kind", "requests_failed_by_kind")):
+        lines.append("| " + " | ".join(
+            [title, *(", ".join(f"{k}: {v}" for k, v in modes[mode][name].items()) or "none" for mode in modes)]) + " |")
 
     if report["by_share_of_requests_failing"]:
         lines += ["", "## Briefs finished, by how much of the hour's traffic failed", ""]
@@ -429,6 +491,8 @@ def render(report: dict[str, Any]) -> str:
             lines.append("| " + " | ".join([row["share_of_requests_failing"], *cells]) + " |")
 
     if "durable" in modes:
-        lines += ["", "# The job store's own record (python -m outlast report)", "",
-                  render_store(modes["durable"]["store"], seconds=settings["live"])]
+        lines += ["", "# The job store's own record (python -m outlast report)", ""]
+        if settings.get("allowance") and settings["live"]:
+            lines += ["Times in this part are the store's own: waiting for the allowance is in them.", ""]
+        lines.append(render_store(modes["durable"]["store"], seconds=settings["live"]))
     return "\n".join(lines).rstrip() + "\n"

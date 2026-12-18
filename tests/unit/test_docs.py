@@ -132,3 +132,19 @@ def test_the_u8_draft_shows_the_script_and_the_output_it_was_written_from():
     for name in ("u8-output.txt", "u8-output-with-lock.txt"):
         saved = (ROOT / "docs/upstream/repro" / name).read_text().rstrip()
         assert saved in draft, name
+
+
+def test_the_groq_page_quotes_what_its_record_and_the_size_script_show():
+    page = (ROOT / "docs/results/live-groq.md").read_text()
+    requests = [json.loads(line) for line in (ROOT / "docs/results/live-groq/relay.jsonl").read_text().splitlines()]
+    assert {request["status"] for request in requests} == {413} and {request["kind"] for request in requests} == {"entry"}
+    by_way = {way: sum(request["label"].startswith(way) for request in requests) for way in ("one_shot", "durable")}
+    assert f"| Plain script | {by_way['one_shot']} | 0 | {by_way['one_shot']} |" in page
+    assert f"| {by_way['durable']} | 0 | {by_way['durable']} |" in page
+    sizes = sorted(request["bytes_in"] for request in requests)
+    assert f"{sizes[0]:,} to {sizes[-1]:,} bytes" in page
+    printed = (ROOT / "docs/upstream/repro/request-size-output.txt").read_text()
+    first = printed.split("preset custom-openai-compatible")[1].splitlines()[1]
+    total, system, tools = re.search(r"(\d+) bytes: system text\s+(\d+) chars.*8 tool definitions\s+(\d+) bytes", first).groups()
+    for number in (total, system, tools):
+        assert f"{int(number):,}" in page, number

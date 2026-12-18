@@ -81,9 +81,34 @@ def _demo(args: argparse.Namespace) -> int:
         return 1
 
 
+def measure_live(profile, out: Path, *, limit: int | None = None, upstream: str | None = None, quota=None) -> dict:
+    """The accuracy measurement against a real provider.
+
+    Requests pass through the counting relay (out/relay.jsonl), and when the provider has
+    a request allowance (`quota`) every try first waits for room in it. `upstream` sends
+    the requests to that base URL in place of the profile's.
+    """
+    from examples.farmhand.accuracy import measure
+    from examples.long_brief.brief import TURN_REQUESTS
+    from examples.long_brief.profiles import build_home
+    from outlast.testing.relay import Relay
+
+    out.mkdir(parents=True, exist_ok=True)
+    with Relay(upstream or profile.upstream, log_path=out / "relay.jsonl", quota=quota) as relay:
+        env = build_home(profile, out / "home", base_url=relay.url)
+        before = {name: os.environ.get(name) for name in env}
+        os.environ.update(env)
+        try:
+            return measure(profile, limit=limit,
+                           before_turn=(lambda: quota.wait(TURN_REQUESTS)) if quota is not None else None)
+        finally:
+            for name, value in before.items():
+                os.environ.pop(name, None) if value is None else os.environ.__setitem__(name, value)
+
+
 def _accuracy(args: argparse.Namespace) -> int:
     from examples.farmhand.accuracy import measure, render
-    from examples.long_brief.profiles import PROFILES, MissingKey, build_home
+    from examples.long_brief.profiles import PROFILES, MissingKey, allowance_for, build_home
     from outlast.testing.stub_model import StubModel
 
     profile = PROFILES[args.provider]
@@ -97,8 +122,7 @@ def _accuracy(args: argparse.Namespace) -> int:
                 os.environ.update(build_home(profile, out / "home", base_url=stub.url))
                 report = measure(profile, limit=args.limit)
         else:
-            os.environ.update(build_home(profile, out / "home", base_url=profile.upstream))
-            report = measure(profile, limit=args.limit)
+            report = measure_live(profile, out, limit=args.limit, quota=allowance_for(profile, args.quota_dir))
     except MissingKey as exc:
         print(exc, file=sys.stderr)
         return 2
@@ -136,6 +160,8 @@ def main(argv: list[str] | None = None) -> int:
     accuracy.add_argument("--provider", required=True, choices=("stub", "stub-portal", "groq", "portal", "portal-gemma4"))
     accuracy.add_argument("--limit", type=int, default=None, help="only the first N messages")
     accuracy.add_argument("--out", type=Path, help="folder for the OpenMinion home and accuracy.json")
+    accuracy.add_argument("--quota-dir", type=Path, default=Path("runs") / "quota",
+                          help="where the record of the provider's request allowance is kept (default runs/quota)")
     accuracy.set_defaults(run=_accuracy)
 
     args = parser.parse_args(argv)

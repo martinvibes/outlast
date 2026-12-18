@@ -8,6 +8,10 @@ Exit code 0 when the run (or the preflight) went through, 2 when it could not st
 missing key, a model the provider does not offer, options that do not go together, or a
 folder that was started with other settings. A run that was interrupted continues when the
 same command is given its folder with --out; without --out every run gets a new folder.
+
+A live provider with a request allowance (the Portal) is paced to it: the record of what
+was sent is kept in runs/quota/, shared by every run from this folder. Exit code 3 when
+the allowance has no room for hours; the same command continues the run later.
 """
 
 from __future__ import annotations
@@ -19,8 +23,9 @@ from pathlib import Path
 
 import httpx
 
-from examples.long_brief.profiles import PROFILES, MissingKey
+from examples.long_brief.profiles import PROFILES, MissingKey, allowance_for
 from examples.long_brief.run import MODES, BadSettings, SettingsChanged, preflight, render, run
+from outlast.testing.quota import QuotaSpent
 from outlast.workflow import MODEL_ATTEMPTS
 
 
@@ -42,6 +47,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--upstream", default=None, help="send requests to this base URL instead of the profile's")
     parser.add_argument("--preflight", action="store_true",
                         help="only ask the provider whether it offers the profile's model")
+    parser.add_argument("--quota-dir", type=Path, default=Path("runs") / "quota",
+                        help="where the record of the provider's request allowance is kept (default runs/quota)")
     args = parser.parse_args(argv)
     profile = PROFILES[args.provider]
 
@@ -56,15 +63,19 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         out = args.out or Path("runs") / "long_brief" / f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{profile.name}"
         modes = tuple(part.strip() for part in args.modes.split(",")) if args.modes is not None else None
+        quota = allowance_for(profile, args.quota_dir) if args.upstream is None else None
         report = run(profile, runs=args.runs, out=out, modes=modes, upstream=args.upstream, lean=not args.no_lean,
                      fail=args.fail, seed=args.seed, reply=args.reply, budget=args.budget,
-                     clock_speed=args.clock_speed)
+                     clock_speed=args.clock_speed, quota=quota)
     except (MissingKey, BadSettings, SettingsChanged) as exc:
         print(f"long_brief: {exc}", file=sys.stderr)
         return 2
     except httpx.HTTPError as exc:
         print(f"long_brief: the provider could not be asked ({type(exc).__name__})", file=sys.stderr)
         return 2
+    except QuotaSpent as exc:
+        print(f"long_brief: {exc}. Run the same command again then to continue.", file=sys.stderr)
+        return 3
     except KeyboardInterrupt:
         # Without --out the folder is named after the time: the same command would start anew.
         how = "Run the same command again to continue." if args.out else f"To continue this run, add: --out {out}"

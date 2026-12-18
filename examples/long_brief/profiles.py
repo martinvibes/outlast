@@ -16,7 +16,10 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+import httpx
+
 from outlast.testing.om_home import _cli
+from outlast.testing.quota import Quota
 
 
 class MissingKey(Exception):
@@ -32,6 +35,7 @@ class Profile:
     key_env: str          # the environment variable the preset reads its key from
     turn_timeout: float   # seconds, for Agent.run(timeout_seconds=...): what ends a slow turn
     label: str            # how results from this profile are labelled
+    allowance: tuple[tuple[int, float], ...] = ()  # (requests, seconds): what a run paces itself to
 
     @property
     def offline(self) -> bool:
@@ -46,6 +50,13 @@ class Profile:
 # under the generic preset, and never under the Portal's ("cortensor_portal_no_idempotency"
 # in its source). "stub-portal" is the stub behind the Portal's own preset, so an offline
 # run goes down the same path a Portal run does.
+#
+# The Portal's free plan allows 100 requests in any 2 hours and 1,000 in any 7 days, counts
+# the requests that fail, and refuses the rest with 429 (its usage page, read 2026-12-19).
+# A run stays a little under both. Groq's allowance depends on the plan, so none is set;
+# on its free plan this measurement cannot run at all (docs/results/live-groq.md).
+PORTAL_ALLOWANCE = ((95, 7200.0), (950, 604800.0))
+
 PROFILES: dict[str, Profile] = {
     profile.name: profile
     for profile in (
@@ -56,9 +67,9 @@ PROFILES: dict[str, Profile] = {
         Profile("groq", "groq", "openai/gpt-oss-20b", "https://api.groq.com/openai/v1", "GROQ_API_KEY",
                 180.0, "live, Groq"),
         Profile("portal", "cortensor-portal", "oss-20b", "https://api.cortensor.app/v1", "CORTENSOR_API_KEY",
-                900.0, "live, Cortensor Portal"),
+                900.0, "live, Cortensor Portal", PORTAL_ALLOWANCE),
         Profile("portal-gemma4", "cortensor-portal", "gemma4", "https://api.cortensor.app/v1",
-                "CORTENSOR_API_KEY", 900.0, "live, Cortensor Portal"),
+                "CORTENSOR_API_KEY", 900.0, "live, Cortensor Portal", PORTAL_ALLOWANCE),
     )
 }
 
@@ -86,6 +97,15 @@ def check_key(profile: Profile) -> None:
             f"{profile.key_env} is not set. Put it in .env (never committed) and load it, "
             f"for example: set -a; source .env; set +a"
         )
+
+
+def allowance_for(profile: Profile, folder: Path) -> Quota | None:
+    """The record of the profile's request allowance, kept in `folder` under the provider's
+    host name, so that every profile of one account shares it. None when the profile has
+    no allowance to keep to."""
+    if profile.offline or not profile.allowance:
+        return None
+    return Quota(Path(folder) / f"{httpx.URL(profile.upstream).host}.log", profile.allowance)
 
 
 def build_home(profile: Profile, root: Path, *, base_url: str, lean: bool = True) -> dict[str, str]:

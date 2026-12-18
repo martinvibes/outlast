@@ -287,3 +287,149 @@ def test_an_interrupted_run_continues_where_it_stopped(stub, tmp_path):
     assert asked.count("plan") == 2 and asked.count("section_1") == 2
     report = json.loads((out / "report.json").read_text())
     assert report["modes"]["durable"]["completed"] == 3 and report["modes"]["one_shot"]["completed"] == 3
+
+
+# ---- a provider with a request allowance ---------------------------------------------------
+
+
+class Moved:
+    """A clock that only sleeping moves."""
+
+    def __init__(self) -> None:
+        self.at, self.slept = 2_000_000.0, 0.0
+
+    def now(self) -> float:
+        return self.at
+
+    def sleep(self, seconds: float) -> None:
+        self.at += seconds
+        self.slept += seconds
+
+
+def sent(log: Path) -> list[float]:
+    return sorted(float(line.split()[1]) for line in log.read_text().splitlines() if line.startswith("r "))
+
+
+def test_a_run_paces_itself_to_the_providers_allowance(tmp_path):
+    """Two briefs each way are 40 requests; the provider allows 24 in any 2 hours."""
+    from outlast.testing.quota import Quota
+
+    moved = Moved()
+    quota = Quota(tmp_path / "allowance.log", ((24, 7200.0),), now=moved.now, sleep=moved.sleep)
+    out = tmp_path / "run"
+    report = run(PORTAL, runs=2, out=out, modes=("one_shot", "durable"), quota=quota)
+    for mode in ("one_shot", "durable"):
+        assert (report["modes"][mode]["completed"], report["modes"][mode]["set_aside"]) == (2, 0), mode
+    times = sent(tmp_path / "allowance.log")
+    assert len(times) == 40
+    assert all(times[i + 24] - times[i] >= 7200.0 for i in range(len(times) - 24))  # never 25 in one window
+    assert moved.slept > 0 and quota.waited == moved.slept
+    assert sum(line["quota_wait"] for line in lines(out)) == pytest.approx(quota.waited)
+    assert all(line["quota_refused"] == 0 for line in lines(out))
+    assert report["settings"]["allowance"] == "24 requests in any 2 hours"
+    assert report["quota_wait_seconds"] == pytest.approx(quota.waited)
+
+
+def test_a_run_stops_when_the_allowance_has_no_room_for_hours_and_goes_on_when_it_has(tmp_path):
+    from outlast.testing.quota import Quota, QuotaSpent
+
+    moved = Moved()
+    quota = Quota(tmp_path / "allowance.log", ((30, 100.0), (30, 100_000.0)), now=moved.now, sleep=moved.sleep)
+    out = tmp_path / "run"
+    with pytest.raises(QuotaSpent):
+        run(PORTAL, runs=2, out=out, modes=("one_shot", "durable"), quota=quota)
+    assert [(line["key"], line["mode"]) for line in lines(out)] == [("brief-001", "one_shot"), ("brief-001", "durable")]
+    assert moved.slept < 3600  # it did not sleep the day away
+    moved.at += 100_000.0
+    report = run(PORTAL, runs=2, out=out, modes=("one_shot", "durable"), quota=quota)
+    assert all(report["modes"][mode]["completed"] == 2 for mode in ("one_shot", "durable"))
+
+
+def test_the_command_says_when_to_come_back(tmp_path, monkeypatch, capsys):
+    import examples.long_brief.__main__ as cli
+    from outlast.testing.quota import QuotaSpent
+
+    def spent(*args, **kwargs):
+        raise QuotaSpent(5 * 3600.0)
+
+    monkeypatch.setattr(cli, "run", spent)
+    assert cli.main(["--provider", "stub-portal", "--runs", "1", "--out", str(tmp_path / "run")]) == 3
+    assert capsys.readouterr().err.strip() == (
+        "long_brief: the provider's request allowance has no room for 5.0 hours. "
+        "Run the same command again then to continue.")
+
+
+def test_the_portal_profiles_share_one_allowance_and_the_others_have_none(tmp_path):
+    from examples.long_brief.profiles import allowance_for
+
+    portal, gemma = allowance_for(PROFILES["portal"], tmp_path), allowance_for(PROFILES["portal-gemma4"], tmp_path)
+    assert portal.path == gemma.path == tmp_path / "api.cortensor.app.log"
+    assert portal.limits == ((95, 7200.0), (950, 604800.0))  # under the free plan's 100 and 1,000
+    assert portal.words() == "95 requests in any 2 hours and 950 in any 7 days"
+    assert allowance_for(PROFILES["stub-portal"], tmp_path) is None
+    assert allowance_for(PROFILES["groq"], tmp_path) is None  # depends on the plan; the free one cannot run this
+
+
+def _folder(tmp_path: Path, results: list[dict], requests: list[dict]) -> Path:
+    out = tmp_path / "made"
+    out.mkdir()
+    settings = {
+        "profile": "portal", "label": "live, Cortensor Portal", "model": "oss-20b", "live": True,
+        "provider": "the profile's", "runs": 3, "modes": ["one_shot"], "lean": True, "fail": "none", "seed": 1,
+        "reply": "plain", "budget": 60, "clock_speed": 1.0, "turn_timeout": 900.0, "openminion": "0.1.27",
+        "allowance": "95 requests in any 2 hours and 950 in any 7 days", "started": "2026-12-19",
+    }
+    (out / "run.json").write_text(json.dumps(settings))
+    (out / "results.jsonl").write_text("".join(json.dumps(line) + "\n" for line in results))
+    (out / "relay.jsonl").write_text("".join(json.dumps(line) + "\n" for line in requests))
+    return out
+
+
+def test_waiting_for_the_allowance_is_left_out_of_the_times_and_a_refused_brief_out_of_the_count(tmp_path):
+    def brief(number: int, **more) -> dict:
+        return {"key": f"brief-{number:03d}", "mode": "one_shot", "hour_fail_rate": 0.0, "ok": True, "turns_ok": 5,
+                "turn_attempts": 5, "error_type": None, "quota_wait": 0.0, "quota_refused": 0, **more}
+
+    def request(number: int, status: int) -> dict:
+        return {"at": 1.0, "label": f"one_shot:brief-{number:03d}", "kind": "entry", "status": status, "error": None,
+                "seconds": 20.0, "bytes_in": 44000, "bytes_out": 300}
+
+    out = _folder(
+        tmp_path,
+        [brief(1, seconds=100.0), brief(2, seconds=7500.0, quota_wait=7200.0),
+         brief(3, ok=False, turns_ok=1, turn_attempts=2, error_type="ProviderError", seconds=30.0, quota_refused=1)],
+        [request(1, 200), {**request(1, 502), "kind": "freshness_classify"}, request(2, 200), request(2, 200),
+         request(3, 200), request(3, 429)],
+    )
+    report = build_report(out)
+    one = report["modes"]["one_shot"]
+    assert (one["briefs"], one["completed"], one["set_aside"]) == (2, 2, 1)
+    assert one["seconds"] == {"n": 2, "p50": 100.0, "p95": 300.0, "max": 300.0}  # 7500 less the 7200 waited
+    assert one["requests"] == 4 and one["requests_failed"]["429"] == 0  # the refused brief's requests go with it
+    assert one["requests_failed_by_kind"] == {"freshness_classify": 1}
+    assert "| failed requests by kind | freshness_classify: 1 |" in render(report)
+    assert report["quota_wait_seconds"] == 7200.0
+    text = render(report)
+    assert ("- Paced to the provider's request allowance: at most 95 requests in any 2 hours and 950 in any 7 days. "
+            "The run waited 2.0 hours for room; that waiting is left out of the times below.") in text
+    assert "- 1 brief met a refusal for the allowance (429) as a plain script and is left out of the table." in text
+
+
+def test_the_record_of_the_allowance_can_be_kept_in_a_folder_of_ones_choice(tmp_path, monkeypatch):
+    """Runs started from two copies of the code must still share one record."""
+    import examples.long_brief.__main__ as cli
+
+    given = {}
+
+    def fake_run(profile, **options):
+        given.update(options)
+        return {"settings": {}, "modes": {}}
+
+    monkeypatch.setattr(cli, "run", fake_run)
+    monkeypatch.setattr(cli, "render", lambda report: "")
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["--provider", "portal", "--runs", "1", "--out", "run", "--quota-dir", str(tmp_path / "shared")]) == 0
+    assert given["quota"].path == tmp_path / "shared" / "api.cortensor.app.log"
+    assert cli.main(["--provider", "portal", "--runs", "1", "--out", "run"]) == 0
+    assert given["quota"].path == Path("runs") / "quota" / "api.cortensor.app.log"
+    assert cli.main(["--provider", "stub-portal", "--runs", "1", "--out", "run"]) == 0 and given["quota"] is None

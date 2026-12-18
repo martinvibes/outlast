@@ -34,6 +34,7 @@ from outlast.workflow import Registry, step, workflow
 METHOD = "long_brief"
 STEPS = ("plan", "section_1", "section_2", "section_3", "check")
 MIN_SECTION_WORDS = 30  # a section is asked to be 80 to 120 words; less than this is no section
+TURN_REQUESTS = 4       # the most model requests one turn sends when nothing is sent again
 
 BRIEFS_SQL = """CREATE TABLE IF NOT EXISTS briefs (
     job_key  TEXT PRIMARY KEY,
@@ -267,12 +268,14 @@ def run_one_shot(topic: str, *, key: str, timeout: float) -> dict:
     }
 
 
-def _turn(ctx: Any, timeout: float) -> dict:
+def _turn(ctx: Any, timeout: float, before_turn: Callable[[], object] | None = None) -> dict:
     """One turn as a step of the durable job."""
     topic = ctx.input.get("topic")
     if not isinstance(topic, str) or not topic.strip():
         raise Reject("the input needs a topic")
     name = ctx.step
+    if before_turn is not None:
+        before_turn()
     readers = {"plan": lambda text: read_plan(text, topic=topic), "check": read_check}
     turn = ctx.agent_turn(
         agent_for(name, session_id=new_session(ctx.job_key, name, ctx.attempt)),
@@ -289,13 +292,16 @@ def _turn(ctx: Any, timeout: float) -> dict:
 
 
 def register(
-    registry: Registry, *, timeout: float, clock: Clock | None = None, budget: int | None = None
+    registry: Registry, *, timeout: float, clock: Clock | None = None, budget: int | None = None,
+    before_turn: Callable[[], object] | None = None,
 ) -> None:
     """Register the brief as the workflow METHOD: the five turns, then `save`.
 
     `timeout` is the longest one turn may take, in seconds. `budget` is how many times a
     turn may be tried before the job rests as dead (Outlast's default for a model step
-    when None). The briefs table (BRIEFS_SQL) must exist in the job store's own SQLite
+    when None). `before_turn` is called before every attempt of a turn; a run uses it to
+    wait for room in the provider's request allowance.
+    The briefs table (BRIEFS_SQL) must exist in the job store's own SQLite
     file: `save` writes the brief there in the same transaction as its receipt, so a
     brief is saved exactly once.
     """
@@ -306,23 +312,23 @@ def register(
     class LongBrief:
         @turn
         def plan(ctx):
-            return _turn(ctx, timeout)
+            return _turn(ctx, timeout, before_turn)
 
         @turn
         def section_1(ctx):
-            return _turn(ctx, timeout)
+            return _turn(ctx, timeout, before_turn)
 
         @turn
         def section_2(ctx):
-            return _turn(ctx, timeout)
+            return _turn(ctx, timeout, before_turn)
 
         @turn
         def section_3(ctx):
-            return _turn(ctx, timeout)
+            return _turn(ctx, timeout, before_turn)
 
         @turn
         def check(ctx):
-            return _turn(ctx, timeout)
+            return _turn(ctx, timeout, before_turn)
 
         @step
         def save(ctx):

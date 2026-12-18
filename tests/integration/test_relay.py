@@ -172,3 +172,46 @@ def test_a_real_agent_turn_works_through_the_relay(stub, tmp_path, monkeypatch):
         assert "hi there" in result.text
         assert relay.seen and all(seen.status == 200 for seen in relay.seen)
         assert [seen.kind for seen in relay.seen] == [request_kind(body) for body in stub.requests]
+
+
+# ---- the provider's request allowance --------------------------------------------------
+
+
+class _Still:
+    """A clock that stands still, for an allowance that is only read."""
+
+    def now(self) -> float:
+        return 5_000.0
+
+
+def _quota(tmp_path):
+    from outlast.testing.quota import Quota
+
+    return Quota(tmp_path / "allowance.log", ((10, 7200.0),), now=_Still().now)
+
+
+def test_a_model_request_passed_on_counts_against_the_allowance_and_a_list_of_models_does_not(stub, tmp_path):
+    quota = _quota(tmp_path)
+    with Relay(stub.url, quota=quota) as relay:
+        httpx.get(f"{relay.url}/models", timeout=10)
+        assert quota.used(7200.0) == 0
+        httpx.post(f"{relay.url}/chat/completions", json=CHAT, timeout=10)
+        stub.script = lambda body: StubReply(status=502, content="bad gateway")
+        httpx.post(f"{relay.url}/chat/completions", json=CHAT, timeout=10)
+    assert quota.used(7200.0) == 2  # a request that fails counts too: the Portal counts it
+
+
+def test_a_refusal_for_the_allowance_holds_every_run_for_as_long_as_the_provider_says(stub, tmp_path):
+    quota = _quota(tmp_path)
+    stub.script = lambda body: StubReply(status=429, content="session quota reached", headers={"Retry-After": "240"})
+    with Relay(stub.url, quota=quota) as relay:
+        assert httpx.post(f"{relay.url}/chat/completions", json=CHAT, timeout=10).status_code == 429
+    assert quota.wait_seconds(1) == 240.0
+
+
+def test_a_refusal_that_names_no_time_holds_for_ten_minutes(stub, tmp_path):
+    quota = _quota(tmp_path)
+    stub.script = lambda body: StubReply(status=429, content="slow down")
+    with Relay(stub.url, quota=quota) as relay:
+        httpx.post(f"{relay.url}/chat/completions", json=CHAT, timeout=10)
+    assert quota.wait_seconds(1) == 600.0

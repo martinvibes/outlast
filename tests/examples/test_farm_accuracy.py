@@ -88,3 +88,65 @@ def test_a_key_the_provider_repeats_is_not_written_to_the_record(stub, monkeypat
     row = report["rows"][0]
     assert row["outcome"] == "no_answer" and "Incorrect API key provided: ***" in row["error"]
     assert key not in str(report)
+
+
+def test_waiting_for_the_providers_allowance_happens_before_every_try_and_is_not_timed(stub):
+    import time
+
+    base = reader(FIXTURES)
+    failed: list[int] = []
+    asked: list[int] = []
+
+    def script(body: dict) -> StubReply:
+        task = task_of(body)
+        if request_kind(body) == "entry" and task and task[1] == TEXT["m02"] and len(failed) < ONE_TURN:
+            failed.append(1)
+            return StubReply(status=502, content="bad gateway")
+        return base(body)
+
+    def before_turn() -> None:
+        asked.append(1)
+        time.sleep(0.5)  # as if waiting for room in the allowance
+
+    stub.script = script
+    began = time.monotonic()
+    report = measure(PROFILES["stub"], limit=3, pause=0, before_turn=before_turn)
+    took = time.monotonic() - began
+    assert [row["tries"] for row in report["rows"]] == [1, 2, 1] and len(asked) == 4
+    assert report["quota_wait_seconds"] == pytest.approx(2.0, abs=0.3)
+    assert sum(row["seconds"] for row in report["rows"]) == pytest.approx(took - 2.0, abs=0.5)
+    assert "The run waited 2 seconds for room in the provider's request allowance" in render(report)
+    assert "allowance" not in render(measure(PROFILES["stub"], limit=1))  # nothing to say when nothing waited
+
+
+def test_a_live_measurement_goes_through_the_relay_and_keeps_to_the_allowance(stub, tmp_path, monkeypatch):
+    """The live path, with the stub in the provider's place and a made-up key."""
+    import json
+
+    from examples.farmhand.__main__ import measure_live
+    from outlast.testing.quota import Quota
+
+    class Moved:
+        at = 3_000_000.0
+
+        def now(self) -> float:
+            return self.at
+
+        def sleep(self, seconds: float) -> None:
+            self.at += seconds
+
+    key = "pk-FAKEKEY0123456789abcdef"
+    monkeypatch.setenv("CORTENSOR_API_KEY", key)
+    stub.script = reader(FIXTURES)
+    moved = Moved()
+    quota = Quota(tmp_path / "allowance.log", ((5, 7200.0),), now=moved.now, sleep=moved.sleep)
+    out = tmp_path / "accuracy"
+    report = measure_live(PROFILES["portal"], out, limit=3, upstream=stub.url, quota=quota)
+    assert (report["messages"], report["exact"]) == (3, 3)
+    requests = [json.loads(line) for line in (out / "relay.jsonl").read_text().splitlines()]
+    sent = [line for line in (tmp_path / "allowance.log").read_text().splitlines() if line.startswith("r ")]
+    assert len(requests) == len(sent) >= 3 and all(request["status"] == 200 for request in requests)
+    assert quota.waited > 0  # three readings do not fit in five requests: it waited for room
+    for path in out.rglob("*"):
+        if path.is_file():
+            assert key.encode() not in path.read_bytes(), path

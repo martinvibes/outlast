@@ -73,6 +73,14 @@ class SubProvider(ProviderError):
     pass
 
 
+class Coded(ProviderError):
+    """Shaped like openminion.ProviderError: a `code`, and the status inside the text."""
+
+    def __init__(self, code: str, said: str) -> None:
+        super().__init__(f"{code}: The configured model provider failed before it could return a decision ({said}).")
+        self.code = code
+
+
 @pytest.mark.parametrize(
     ("exc", "kind"),
     [
@@ -87,6 +95,18 @@ class SubProvider(ProviderError):
         (AgentOutputValidationError("not json"), "validation"),
         (ValueError("bug"), "other"),
         (KeyError("bug"), "other"),
+        # The provider refused the request itself: the same request cannot do better.
+        (Coded("PROVIDER_ERROR", "groq request failed with HTTP 413: Request too large for model"), "fatal"),
+        (Coded("PROVIDER_ERROR", "openai request failed with HTTP 400: tools is not supported"), "fatal"),
+        (Coded("PROVIDER_ERROR", "openai request failed with HTTP 404: model not found"), "fatal"),
+        (Coded("PROVIDER_ERROR", "openai request failed with HTTP 422: bad field"), "fatal"),
+        # The provider failed, or was busy: later the same request may pass.
+        (Coded("PROVIDER_ERROR", "openai request failed with HTTP 502: bad gateway"), "transient"),
+        (Coded("PROVIDER_ERROR", "openai request failed with HTTP 500: HTTP 413 seen upstream"), "transient"),
+        (Coded("PROVIDER_ERROR", "openai request failed: connection reset"), "transient"),
+        (Coded("RATE_LIMITED", "openai rate limited: HTTP 413 is not what this was"), "transient"),
+        (Coded("TIMEOUT", "openai timeout: gateway timeout"), "transient"),
+        (Coded("AUTH_ERROR", "openai auth failed: Incorrect API key provided"), "transient"),
     ],
 )
 def test_classify(exc, kind):
