@@ -239,3 +239,17 @@ def test_oversized_a2a_state_is_started_afresh(tmp_path):
         assert keeps.state_rotations == 0  # under the default limit the file is kept
     finally:
         keeps.stop()
+
+
+def test_listening_beyond_this_machine_has_to_be_asked_for(tmp_path):
+    """The A2A port speaks plain HTTP: its token would cross the network in clear."""
+
+    def endpoint(**kw):
+        return A2AWorkerEndpoint(object(), agent_id="office", a2a_db=tmp_path / "a2a.db", token=TOKEN, **kw)
+
+    for host in ("0.0.0.0", "::", "192.168.1.20", "office.example"):
+        with pytest.raises(ValueError, match="public=True"):
+            endpoint(host=host)
+    for host in ("127.0.0.1", "localhost", "::1"):
+        endpoint(host=host)
+    endpoint(host="0.0.0.0", public=True)  # e.g. a container whose platform terminates TLS in front

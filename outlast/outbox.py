@@ -242,23 +242,47 @@ class Outbox:
 
     # ---- the deliverer's side ------------------------------------------------------------
 
-    def _update(self, conn: sqlite3.Connection, job_key: str, **fields: Any) -> None:
+    def _update(self, conn: sqlite3.Connection, job_key: str, **fields: Any) -> bool:
+        """Write fields of a row. A write that names a state is refused, whole, for a row
+        that is settled: a reply that arrives after a job was cancelled or finished here
+        must not bring it back. Returns whether the row was written."""
         unknown = set(fields) - _COLUMNS
         if unknown:
             raise ValueError(f"unknown outbox columns: {sorted(unknown)}")
         fields["updated_at"] = self.clock.now()
         columns = ", ".join(f"{name} = ?" for name in fields)
-        conn.execute(f"UPDATE outbox SET {columns} WHERE job_key = ?", (*fields.values(), job_key))
+        guard, settled = "", ()
+        if "state" in fields:
+            settled = tuple(SETTLED)
+            guard = f" AND state NOT IN ({','.join('?' * len(settled))})"
+        done = conn.execute(
+            f"UPDATE outbox SET {columns} WHERE job_key = ?{guard}", (*fields.values(), job_key, *settled)
+        )
+        return done.rowcount > 0
 
-    def update(self, job_key: str, **fields: Any) -> None:
+    def update(self, job_key: str, **fields: Any) -> bool:
         with self.tx() as conn:
-            self._update(conn, job_key, **fields)
+            return self._update(conn, job_key, **fields)
 
-    def due(self, limit: int = 50) -> list[OutboxRow]:
+    def take_for_submit(self, job_key: str) -> bool:
+        """Mark a row as going out, if it is still waiting to. False means it was cancelled
+        (or settled) since the caller last read it, and must not be sent."""
+        with self.tx() as conn:
+            done = conn.execute(
+                "UPDATE outbox SET sent = 1, updated_at = ? WHERE job_key = ? AND state = ?",
+                (self.clock.now(), job_key, QUEUED),
+            )
+            return done.rowcount > 0
+
+    def due(self, limit: int = 50, far_future: float | None = None) -> list[OutboxRow]:
+        """Rows to handle now. A time more than `far_future` seconds ahead cannot have been
+        set by any backoff: the clock has moved backwards, so the row counts as due."""
+        now = self.clock.now()
+        horizon = now + far_future if far_future is not None else float("inf")
         rows = self.connection().execute(
-            "SELECT * FROM outbox WHERE next_at IS NOT NULL AND next_at <= ? "
+            "SELECT * FROM outbox WHERE next_at IS NOT NULL AND (next_at <= ? OR next_at > ?) "
             "ORDER BY next_at, rowid LIMIT ?",
-            (self.clock.now(), limit),
+            (now, horizon, limit),
         ).fetchall()
         return [self._row(r) for r in rows]  # type: ignore[misc]
 

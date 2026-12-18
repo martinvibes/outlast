@@ -63,3 +63,29 @@ def test_pragmas(outbox):
     conn = outbox.connection()
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert conn.execute("PRAGMA synchronous").fetchone()[0] == 2
+
+
+def test_a_settled_row_is_not_moved_to_another_state(outbox):
+    outbox.submit("k1", "m", {"n": 1})
+    outbox.cancel("k1")
+    assert outbox.update("k1", state="ACCEPTED", next_at=5.0) is False  # a reply that arrived too late
+    row = outbox.get("k1")
+    assert row.state == "CANCELLED" and row.next_at is None
+    assert outbox.update("k1", final_notified=1) is True  # its other fields can still be written
+    assert outbox.get("k1").final_notified
+
+
+def test_take_for_submit_takes_only_a_row_that_is_still_waiting_to_go(outbox):
+    outbox.submit("k1", "m", {"n": 1})
+    assert outbox.take_for_submit("k1") is True and outbox.get("k1").sent
+    assert outbox.take_for_submit("k1") is True  # taking it again for a retry is fine
+    outbox.submit("k2", "m", {"n": 2})
+    outbox.cancel("k2")
+    assert outbox.take_for_submit("k2") is False and not outbox.get("k2").sent
+
+
+def test_due_treats_a_time_no_backoff_could_have_set_as_now(outbox):
+    outbox.submit("k1", "m", {"n": 1})
+    outbox.update("k1", next_at=outbox.clock.now() + 10 * 86_400)
+    assert outbox.due() == []
+    assert [row.job_key for row in outbox.due(far_future=1260.0)] == ["k1"]

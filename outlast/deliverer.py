@@ -80,6 +80,12 @@ class Deliverer:
     ) -> None:
         """Callbacks are at-least-once: each is called, then marked; a crash between the
         two calls it again. tick_interval is in real seconds; the rest on the outbox clock."""
+        speaks_as = getattr(client, "from_agent", None)
+        if speaks_as is not None and speaks_as != outbox.sender:
+            raise ValueError(
+                f"the client speaks as '{speaks_as}' but the outbox belongs to '{outbox.sender}': "
+                "the worker would file every job under the other name and each would end as a conflict"
+            )
         self.outbox = outbox
         self.client = client
         self.on_final = on_final
@@ -127,15 +133,23 @@ class Deliverer:
             self._stop.wait(self.tick_interval)
 
     def tick(self) -> int:
-        """Handle every row that is due, once, then fire any callbacks owed."""
-        rows = self.outbox.due()
-        for row in rows:
+        """Handle every row that is due, once, then fire any callbacks owed.
+
+        Each row is read again just before it is handled: the application may have cancelled
+        it since the list was made. The first answer that never comes ends the tick, since
+        the link is down for the other rows as well and each would wait out its own timeout."""
+        rows = self.outbox.due(far_future=self._far_future())
+        for listed in rows:
             if self._stop.is_set():
                 break
+            row = self.outbox.get(listed.job_key)
+            if row is None or row.next_at is None or row.state in SETTLED:
+                continue
             try:
                 self._handle(row)
             except Unreachable as exc:
                 self._no_answer(row, f"unreachable: {exc}"[:200])
+                break
             except Exception as exc:
                 log.exception("row %s: unexpected failure", row.job_key)
                 self._no_answer(row, f"internal: {type(exc).__name__}"[:200], count_outage=False)
@@ -143,6 +157,9 @@ class Deliverer:
             self._watch_pass()
         self._fire_callbacks()
         return len(rows)
+
+    def _far_future(self) -> float:
+        return 2 * max(self.poll_backoff.cap, self.slow_poll) + 60.0
 
     # ---- one row -------------------------------------------------------------------------
 
@@ -158,8 +175,8 @@ class Deliverer:
                 self.outbox.update(row.job_key, state=CANCELLED, next_at=None, input_json=None)
                 return
             crash.point("deliver.before_submit")
-            if not row.sent:
-                self.outbox.update(row.job_key, sent=1)
+            if not self.outbox.take_for_submit(row.job_key):
+                return  # cancelled since this tick read it
             reply = self.client.call(
                 SUBMIT,
                 f"{row.job_key}~s{row.submit_n}",
@@ -180,8 +197,9 @@ class Deliverer:
         state = reply.get("state")
         if state == "ERROR":
             if source == "submit" and reply.get("retryable") is False:
+                # The worker stored nothing, so this copy of the input is the only one: keep it.
                 error = {"type": str(reply.get("error_type")), "by": "worker"}
-                self._settle(row, REJECTED, error=error)
+                self._settle(row, REJECTED, error=error, keep_input=True)
                 self._answered()
                 return
             self._bad_answer(row, source, str(reply.get("error_type")))
@@ -252,13 +270,16 @@ class Deliverer:
             self._open_watch(row)
 
     def _settle(self, row: OutboxRow, state: str, *, result: Any = None, error: Any = None,
-                worker_state: str | None = None) -> None:
-        self.outbox.update(
-            row.job_key, state=state, worker_state=worker_state or row.worker_state, next_at=None,
-            result_json=json.dumps(result) if result is not None else None,
-            error_json=json.dumps(error) if error is not None else None,
-            input_json=None, watch_task=None, last_error=None, failures=0,
-        )
+                worker_state: str | None = None, keep_input: bool = False) -> None:
+        fields: dict[str, Any] = {
+            "state": state, "worker_state": worker_state or row.worker_state, "next_at": None,
+            "result_json": json.dumps(result) if result is not None else None,
+            "error_json": json.dumps(error) if error is not None else None,
+            "watch_task": None, "last_error": None, "failures": 0,
+        }
+        if not keep_input:
+            fields["input_json"] = None
+        self.outbox.update(row.job_key, **fields)
 
     # ---- the live view ------------------------------------------------------------------
     # Display and early news only. Status polling keeps its own schedule whether or not a

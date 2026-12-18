@@ -445,3 +445,89 @@ def test_a_view_that_has_no_step_yet_reports_nothing(tmp_path):
         time.sleep(0.002)
     assert rig.progress == []
     rig.outbox.close()
+
+
+# ---- found by the final review --------------------------------------------------------------
+
+def test_cancelling_an_unsent_job_while_another_is_on_the_wire_keeps_it_cancelled(tmp_path):
+    """The tick works from a list it read earlier. A job cancelled since then must not go out."""
+
+    class CancelsMeanwhile(FakeWorker):
+        def call(self, method, a2a_key, params):
+            if a2a_key == "k1~s1":  # while k1 is on the wire, the application cancels k2
+                rig.outbox.cancel("k2")
+            return super().call(method, a2a_key, params)
+
+    rig = Rig(tmp_path, worker=CancelsMeanwhile())
+    rig.outbox.submit("k1", "m", {"n": 1})
+    rig.outbox.submit("k2", "m", {"n": 2})
+    rig.step()
+    assert rig.row("k2").state == "CANCELLED" and rig.row("k2").input is None
+    assert rig.worker.keys("outlast.submit") == ["k1~s1"] and "k2" not in rig.worker.jobs
+    assert ("k2", "CANCELLED", None) in rig.finals
+    rig.outbox.close()
+
+
+def test_one_answer_that_never_came_ends_the_tick(tmp_path):
+    """With the link down every further row would wait out its own timeout in the same tick."""
+    rig = Rig(tmp_path)
+    for key in ("k1", "k2", "k3"):
+        rig.outbox.submit(key, "m", {"n": key})
+    rig.worker.script = [Unreachable("link down")]
+    rig.step()
+    assert rig.worker.calls == [("outlast.submit", "k1~s1")]
+    rig.step()  # k1 is backing off; the two that were not tried are still due
+    assert rig.worker.keys("outlast.submit") == ["k1~s1", "k2~s1", "k3~s1"]
+    rig.outbox.close()
+
+
+def test_a_job_the_worker_refuses_keeps_its_input_on_the_sender(rig):
+    """The worker stored nothing, so the sender's copy is the only one there is."""
+    rig.worker.script = [{"state": "ERROR", "retryable": False, "error_type": "hash_mismatch"}]
+    rig.step()
+    row = rig.row()
+    assert row.state == "REJECTED" and row.error == {"type": "hash_mismatch", "by": "worker"}
+    assert row.input == {"text": "12 birds die"}
+
+
+def test_input_with_integer_keys_is_accepted_over_the_wire(tmp_path):
+    import json
+
+    from outlast.service import JobService
+    from outlast.store import JobStore
+
+    store = JobStore(tmp_path / "jobs.db")
+    service = JobService(store)
+
+    class Wire:
+        """Params go through JSON, as over HTTP, and reach the real service."""
+
+        def call(self, method, a2a_key, params):
+            return getattr(service, method.split(".")[1])(json.loads(json.dumps(params)), SENDER)
+
+    box = Outbox(tmp_path / "outbox.db", sender=SENDER)
+    box.submit("k1", "m", {"deaths_by_pen": {3: 12, 10: 4}})
+    Deliverer(box, Wire()).tick()
+    assert box.get("k1").state == "ACCEPTED" and box.get("k1").error is None
+    assert store.get("k1").input == {"deaths_by_pen": {"10": 4, "3": 12}}
+    store.close()
+    box.close()
+
+
+def test_a_row_due_further_ahead_than_any_backoff_could_put_it_is_sent_now(rig):
+    """The sender's clock was wrong and has been set back: nothing may wait for the old time."""
+    rig.outbox.update("k1", next_at=rig.clock.t + 10 * 86_400)
+    rig.step()
+    assert rig.worker.keys("outlast.submit") == ["k1~s1"]
+
+
+def test_a_client_that_speaks_as_someone_else_is_refused_when_the_deliverer_is_built(tmp_path):
+    class Named(FakeWorker):
+        from_agent = "someone.else"
+
+    box = Outbox(tmp_path / "outbox.db", sender=SENDER)
+    with pytest.raises(ValueError, match="someone.else"):
+        Deliverer(box, Named())
+    Named.from_agent = SENDER
+    Deliverer(box, Named())
+    box.close()

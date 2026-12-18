@@ -15,6 +15,7 @@ the arguments (so a conflicting duplicate cannot be detected), while calls bind 
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import threading
 from collections import deque
@@ -66,6 +67,15 @@ def _refused(error_type: str) -> dict:
     return {"state": "ERROR", "retryable": False, "error_type": error_type}
 
 
+def _is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 class A2AWorkerEndpoint:
     """Serves a JobService over OpenMinion A2A HTTP.
 
@@ -86,8 +96,14 @@ class A2AWorkerEndpoint:
         heartbeat_interval: float = 5.0,
         stale_heartbeat_sec: int = 300,
         max_state_bytes: int = 64 * 1024 * 1024,
+        public: bool = False,
     ) -> None:
         """heartbeat_interval is in real seconds, like A2A's own stale limit.
+
+        The port speaks plain HTTP, so its token would cross a network in clear. A host
+        other than this machine's own loopback address is refused unless `public=True`,
+        which says something in front of the port (a tunnel, a platform's TLS proxy)
+        carries the traffic.
 
         OpenMinion 0.1.27 never prunes its idempotency records and every status poll adds
         one. Nothing in the A2A state file is needed after a restart (jobs live in the job
@@ -95,6 +111,12 @@ class A2AWorkerEndpoint:
         max_state_bytes at start it is replaced with a new one."""
         if not token or not token.strip():
             raise ValueError("the A2A endpoint requires a non-empty token")
+        if not public and not _is_loopback(host):
+            raise ValueError(
+                f"refusing to listen on {host}: the A2A port speaks plain HTTP and its token would "
+                "cross the network in clear. Keep it on 127.0.0.1 behind a tunnel, or pass "
+                "public=True if a TLS proxy stands in front of it."
+            )
         self.service = service
         self.agent_id = agent_id
         self.a2a_db = Path(a2a_db)
