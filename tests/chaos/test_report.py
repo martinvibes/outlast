@@ -115,3 +115,13 @@ def test_the_page_leads_with_a_violation_when_there_is_one():
     page = render_markdown(report_of(result("outlast", 1, completed=9, lost=1)))
     assert "**Outlast broke its guarantee in this run:** outlast, seed 1: 1 lost" in page
     assert "Outlast: 0 lost" not in page
+
+
+def test_a_control_run_and_repeated_runs_are_named_on_the_page():
+    again = result("outlast", 1, completed=10)
+    again["voided_attempts"] = ["the machine's clock moved +2424.0 s against its uptime (did it sleep?)"]
+    report = build_report([again], run_id="r1", options={**OPTIONS, "faults": False})
+    page = render_markdown(report)
+    assert "**Control run: no faults.**" in page and "--no-faults" in page
+    assert "outlast, seed 1 was run again (1 attempt set aside: the machine's clock moved +2424.0 s" in page
+    assert "--no-faults" not in render_markdown(report_of(result("outlast", 1, completed=10)))

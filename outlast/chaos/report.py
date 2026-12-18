@@ -130,6 +130,8 @@ def _command(options: dict) -> str:
     ]
     if tuple(options["arms"]) != ARM_ORDER:
         parts.append(f"--arms {','.join(options['arms'])}")
+    if not options.get("faults", True):
+        parts.append("--no-faults")
     return " ".join(parts)
 
 
@@ -148,13 +150,17 @@ def render_markdown(report: dict) -> str:
         "",
         f"Run `{report['run_id']}`, {report['created_utc']} UTC. {options['jobs']} jobs per seed, seeds "
         f"{', '.join(str(s) for s in options['seeds'])}, {options['steps']} model calls per job, provider "
-        f"`{options['provider']}`, clock ×{options['clock_speed']:g}, {options['hours']:g} simulated hours of faults "
-        f"then up to {options['settle_hours']:g} to settle.",
+        f"`{options['provider']}`, clock ×{options['clock_speed']:g}, {options['hours']:g} simulated hours of "
+        f"{'jobs and faults' if options.get('faults', True) else 'jobs'} then up to {options['settle_hours']:g} to "
+        "settle.",
         "",
         "**This is a simulation.** It ran on one machine with no real model and no real network. It shows what "
         "happens to work when processes die, laptops close and links drop. It says nothing about answer quality.",
         "",
     ]
+    if not options.get("faults", True):
+        lines += ["**Control run: no faults.** Nothing was killed, frozen or cut; only the provider failed. It shows "
+                  "how much of the damage needs no crash at all.", ""]
     if report["violations"]:
         lines += ["**Outlast broke its guarantee in this run:** " + "; ".join(report["violations"]), ""]
     else:
@@ -205,6 +211,11 @@ def render_markdown(report: dict) -> str:
              faults["kill_worker"], faults["kill_sender"],
              faults["suspend_worker"], faults["partition"], faults["bystander"], run["wall_seconds"]]) + " |")
 
+    for run in runs:
+        voided = run.get("voided_attempts") or []
+        if voided:
+            lines += ["", f"{run['arm']}, seed {run['seed']} was run again ({len(voided)} attempt"
+                          f"{'s' if len(voided) > 1 else ''} set aside: {voided[-1]})."]
     lines += ["", "Schedules (the same digest means the same jobs and faults at the same times):", ""]
     for seed in sorted({run["seed"] for run in runs}):
         digests = sorted({run["schedule_digest"] for run in runs if run["seed"] == seed})

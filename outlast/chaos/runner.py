@@ -9,6 +9,10 @@ Everything runs on this machine against a simulated provider, on a clock sped up
 times. OpenMinion's A2A layer keeps real time, so its stale-heartbeat limit is set to the
 smallest value it accepts, 1 real second, which is `speed` simulated seconds: with the
 default speed that is 600 s, more lenient than its real default of 300 s.
+
+The simulated clock is the machine's clock, sped up. If the machine sleeps during a run the
+clock leaps, every remaining fault fires at once and the settle time is gone, so the run
+says nothing. ClockWatch notices; run_one sets such an attempt aside and runs it again.
 """
 
 from __future__ import annotations
@@ -40,6 +44,27 @@ ARMS = {  # name -> (process arm, live view)
     "outlast_view": ("outlast", True),
 }
 STATS = Path(__file__).resolve().parents[2] / "research" / "portal-stats-7d-2026-12-17.json"
+
+
+class HostClockJumped(RuntimeError):
+    """The machine's clock moved against its uptime during a run: it slept, or its time was set."""
+
+
+class ClockWatch:
+    """Compares wall time with uptime, which stands still while a machine sleeps."""
+
+    def __init__(self, limit: float = 0.5, wall=time.time, uptime=time.monotonic) -> None:
+        self.limit = limit
+        self._wall, self._uptime = wall, uptime
+        self._wall0, self._uptime0 = wall(), uptime()
+
+    def drift(self) -> float:
+        return (self._wall() - self._wall0) - (self._uptime() - self._uptime0)
+
+    def check(self) -> None:
+        drift = self.drift()
+        if abs(drift) > self.limit:
+            raise HostClockJumped(f"the machine's clock moved {drift:+.1f} s against its uptime (did it sleep?)")
 
 
 def free_port() -> int:
@@ -161,6 +186,8 @@ def run_arm(arm: str, schedule: Schedule, out_dir: Path, *, speed: float = 600.0
     began = time.monotonic()
     clock = Clock(speed)
     directory = Path(out_dir) / arm
+    if directory.exists() and any(directory.iterdir()):
+        raise FileExistsError(f"{directory} already holds a run; give this one a folder of its own")
     directory.mkdir(parents=True, exist_ok=True)
     schedule_path = directory / "schedule.json"
     schedule_path.write_text(json.dumps(schedule.to_json()))
@@ -168,21 +195,25 @@ def run_arm(arm: str, schedule: Schedule, out_dir: Path, *, speed: float = 600.0
     flaky = make_provider(provider, schedule.seed, clock, stats).start()
     stage = Stage(arm, directory, schedule_path, flaky.url, speed=speed, steps=steps, stale=stale)
     settled_after: float | None = None
+    watch = ClockWatch()
     try:
         stage.start_worker()
         stage.t0 = clock.now() + speed * 1.5  # the run starts 1.5 real seconds from now
         stage.start_sender()
         for at, action, mode in timeline(schedule):
             clock.sleep(stage.t0 + at - clock.now())
+            watch.check()
             stage.apply(action, mode)
         clock.sleep(stage.t0 + schedule.duration - clock.now())
         limit = stage.t0 + schedule.duration + settle
         while clock.now() < limit:
+            watch.check()
             rows = module.beliefs(directory)
             if len(rows) == len(schedule.jobs) and all(belief != "trying" for *_, belief in rows):
                 settled_after = clock.now() - stage.t0 - schedule.duration
                 break
             time.sleep(0.25)
+        watch.check()
     finally:
         stage.stop()
         flaky.stop()
@@ -226,7 +257,25 @@ def run_arm(arm: str, schedule: Schedule, out_dir: Path, *, speed: float = 600.0
     return result
 
 
-def run_one(arm: str, seed: int, *, jobs: int, duration: float, out_dir: str, **options) -> dict:
-    """One arm against the schedule of one seed. Runs in a process of its own."""
+def run_one(arm: str, seed: int, *, jobs: int, duration: float, out_dir: str, faults: bool = True,
+            attempts: int = 3, **options) -> dict:
+    """One arm against the schedule of one seed. Runs in a process of its own.
+
+    faults=False is the control: the same jobs with no faults. An attempt during which the
+    machine's clock jumped is moved aside as <arm>.void-<n> and the run is made again."""
     schedule = build_schedule(seed, jobs=jobs, duration=duration)
-    return run_arm(arm, schedule, Path(out_dir) / f"seed-{seed}", **options)
+    if not faults:
+        schedule = Schedule(schedule.seed, schedule.duration, (), schedule.jobs)
+    base = Path(out_dir) / f"seed-{seed}"
+    voided: list[str] = []
+    for attempt in range(1, attempts + 1):
+        try:
+            result = run_arm(arm, schedule, base, **options)
+        except HostClockJumped as exc:
+            voided.append(str(exc))
+            (base / arm).rename(base / f"{arm}.void-{attempt}")
+            continue
+        result["voided_attempts"] = voided
+        (base / arm / "result.json").write_text(json.dumps(result, indent=2))
+        return result
+    raise HostClockJumped(f"{len(voided)} attempts in a row were set aside; the last: {voided[-1]}")
