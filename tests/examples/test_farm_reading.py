@@ -1,0 +1,147 @@
+"""The checks code makes on a model's reading of a staff message. No model, no network."""
+
+from __future__ import annotations
+
+import pytest
+
+from examples.farmhand.reading import (
+    Event,
+    ReportDraft,
+    describe,
+    differences,
+    load_fixtures,
+    numbers_in,
+    problems,
+    read_draft,
+    ungrounded,
+)
+
+
+def draft(*events: dict) -> ReportDraft:
+    return ReportDraft(events=[Event(**e) for e in events])
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("12 birds die for pen 3, we use 4 bag feed, sell 20 crate 4800 each", {12, 3, 4, 20, 4800}),
+        ("Alhaji Musa paid 40,000 for his eggs", {40000}),
+        ("Sold 30 crates to Chinedu at 4.9k, paid in full", {30, 4900}),
+        ("Mama Tunde don pay 50k", {50000}),
+        ("N4800 per crate, ₦5,200 for the big ones, #4500 for small", {4800, 5200, 4500}),
+        ("pen3: 2 dead", {3, 2}),
+        ("Two birds die for pen one, we use three bag feed", {2, 1, 3}),
+        ("twenty five crates at four thousand eight hundred", {25, 4800}),
+        ("two hundred and fifty birds, one thousand two hundred crates", {250, 1200}),
+        ("We sell a crate to neighbour 5000", {1, 5000}),
+        ("3 kg of grit and 5 men came", {3, 5}),  # "k" and "m" count only as a suffix on their own
+        ("pen two five birds die, twenty thirty", {2, 5, 20, 30}),  # words in a row that do not join
+        ("good morning oga", set()),
+    ],
+)
+def test_numbers_are_found_in_a_message(text, expected):
+    assert numbers_in(text) == expected
+
+
+def test_a_number_the_message_does_not_contain_is_named():
+    text = "We don sell 18 crate, 4,600 per crate, cash"
+    good = draft({"kind": "sale", "crates": 18, "unit_price": 4600, "paid": True})
+    bad = draft({"kind": "sale", "crates": 18, "unit_price": 4800, "paid": True})
+    assert ungrounded(good, text) == []
+    assert ungrounded(bad, text) == ["sale unit_price 4800 is not in the message"]
+
+
+def test_a_customer_the_message_does_not_name_is_named():
+    text = "sold 12 crates at 5000 each"
+    made_up = draft({"kind": "sale", "crates": 12, "unit_price": 5000, "customer": "Mama Tunde"})
+    assert ungrounded(made_up, text) == ["sale customer 'Mama Tunde' is not in the message"]
+    named = draft({"kind": "sale", "crates": 12, "unit_price": 5000, "customer": "mama tunde"})
+    assert ungrounded(named, "MAMA TUNDE buy 12 crate, 5000 each") == []
+
+
+@pytest.mark.parametrize(
+    ("event", "problem"),
+    [
+        ({"kind": "mortality", "count": 3}, "mortality needs pen"),
+        ({"kind": "mortality", "pen": 2}, "mortality needs count"),
+        ({"kind": "feed"}, "feed needs bags"),
+        ({"kind": "collection"}, "collection needs crates"),
+        ({"kind": "sale", "crates": 5}, "sale needs unit_price"),
+        ({"kind": "payment", "amount": 500}, "payment needs customer"),
+        ({"kind": "payment", "customer": "Chinedu"}, "payment needs amount"),
+        ({"kind": "feed", "bags": 0}, "feed bags must be more than 0"),
+        ({"kind": "sale", "crates": 5, "unit_price": -1}, "sale unit_price must be more than 0"),
+    ],
+)
+def test_a_reading_that_cannot_be_recorded_says_why(event, problem):
+    assert problems(draft(event)) == [problem]
+
+
+def test_a_complete_reading_has_no_problems():
+    assert problems(draft(
+        {"kind": "mortality", "pen": 3, "count": 12},
+        {"kind": "feed", "bags": 4},
+        {"kind": "sale", "crates": 20, "unit_price": 4800},
+        {"kind": "payment", "customer": "Chinedu", "amount": 41600},
+    )) == []
+
+
+def test_two_readings_that_agree_have_no_differences_whatever_their_order():
+    first = draft({"kind": "feed", "bags": 5}, {"kind": "mortality", "pen": 2, "count": 3})
+    second = draft({"kind": "mortality", "pen": 2, "count": 3}, {"kind": "feed", "bags": 5})
+    assert differences(first, second) == []
+
+
+def test_a_sale_with_no_word_on_payment_agrees_with_one_read_as_paid():
+    first = draft({"kind": "sale", "crates": 5, "unit_price": 5000})
+    second = draft({"kind": "sale", "crates": 5, "unit_price": 5000, "paid": True})
+    assert differences(first, second) == []
+
+
+def test_two_readings_that_swap_pen_and_count_differ_field_by_field():
+    first = draft({"kind": "mortality", "pen": 2, "count": 1})
+    second = draft({"kind": "mortality", "pen": 1, "count": 2})
+    assert differences(first, second) == [
+        "mortality pen: first reading 2, second reading 1",
+        "mortality count: first reading 1, second reading 2",
+    ]
+
+
+def test_readings_with_different_events_say_which():
+    first = draft({"kind": "feed", "bags": 5})
+    second = draft({"kind": "feed", "bags": 5}, {"kind": "mortality", "pen": 2, "count": 3})
+    assert differences(first, second) == ["first reading has 1 event (feed), second has 2 (feed, mortality)"]
+
+
+def test_a_reading_is_read_from_a_reply_with_words_around_it():
+    reply = 'openminion: Here it is:\n```json\n{"events": [{"kind": "feed", "bags": "4", "pen": null}]}\n```'
+    assert read_draft(reply) == draft({"kind": "feed", "bags": 4})
+    assert read_draft('[{"kind": "feed", "bags": 4}]') == draft({"kind": "feed", "bags": 4})  # a bare list
+    with pytest.raises(ValueError):
+        read_draft("I could not read that.")
+
+
+def test_an_event_is_described_in_a_line_a_person_can_check():
+    assert describe(Event(kind="mortality", pen=3, count=12)) == "12 birds died in pen 3"
+    assert describe(Event(kind="mortality", pen=4, count=1)) == "1 bird died in pen 4"
+    assert describe(Event(kind="feed", bags=4)) == "4 bags of feed used"
+    assert describe(Event(kind="feed", bags=1, pen=2)) == "1 bag of feed used in pen 2"
+    assert describe(Event(kind="collection", crates=58, pen=1)) == "58 crates collected in pen 1"
+    assert describe(Event(kind="sale", crates=20, unit_price=4800)) == "20 crates sold at ₦4,800 = ₦96,000, paid"
+    assert (
+        describe(Event(kind="sale", crates=15, unit_price=5000, customer="Mama Tunde", paid=False))
+        == "15 crates sold to Mama Tunde at ₦5,000 = ₦75,000, on credit"
+    )
+    assert describe(Event(kind="payment", customer="Alhaji Musa", amount=40000)) == "Alhaji Musa paid ₦40,000"
+
+
+def test_every_fixture_message_is_grounded_and_recordable_as_written():
+    """The 30 synthetic messages are the offline stand-in's answers and the yardstick for
+    reading accuracy on a live model, so their expected events must pass our own checks."""
+    fixtures = load_fixtures()
+    assert len(fixtures) == 30 and len({f["id"] for f in fixtures}) == 30
+    assert len({f["text"] for f in fixtures}) == 30
+    for fixture in fixtures:
+        expected = ReportDraft(events=[Event(**e) for e in fixture["events"]])
+        assert problems(expected) == [], fixture["id"]
+        assert ungrounded(expected, fixture["text"]) == [], fixture["id"]
