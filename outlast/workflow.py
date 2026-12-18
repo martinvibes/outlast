@@ -268,8 +268,12 @@ class Context:
             raise Reject("denied")
         raise Park(digest, prompt)
 
-    def agent_turn(self, agent_factory: Callable[[], Any], message: str, **options: Any):
-        """Run one OpenMinion turn, record it, and let its error be classified."""
+    def agent_turn(self, agent_factory: Callable[..., Any], message: str, **options: Any):
+        """Run one OpenMinion turn, record it, and let its error be classified.
+
+        `agent_factory` is `lambda runtime: Agent(..., runtime=runtime)`: Outlast builds the
+        runtime, one at a time, and the turn runs beside other turns. A factory that takes
+        nothing works too, and its whole turn then runs alone (see `outlast.agent_turn`)."""
         from outlast.agent_turn import run_turn
 
         if self._store.in_tx():

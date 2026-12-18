@@ -88,12 +88,25 @@ def test_watch_killed_by_bystander_falls_back_to_status_poll(make):
 
 def test_open_watches_bounded_by_pool(make):
     duo = make(live_view=True, pool_size=2, watch_max_seconds=20_000, step_seconds=0.05)
+    # A watch is opened when the sender sees a job RUNNING. A step of 0.05 s can be over
+    # between two looks on a busy machine, so the first jobs are held in their step until
+    # a watch is open; the rest run freely while the peak is sampled.
+    duo.gate.clear()
     for i in range(20):
         duo.submit(f"k{i}", text=f"report {i}")
-    peak = 0
+
+    def running_watches() -> int:
+        return len([j for j in duo.a2a_open_jobs() if j.state == "RUNNING"])
+
     deadline = time.monotonic() + 30
+    peak = 0
+    while peak == 0:
+        assert time.monotonic() < deadline, "the sender never opened a watch"
+        peak = running_watches()
+        time.sleep(0.005)
+    duo.gate.set()
     while time.monotonic() < deadline:
-        peak = max(peak, len([j for j in duo.a2a_open_jobs() if j.state == "RUNNING"]))
+        peak = max(peak, running_watches())
         if all((row := duo.outbox.get(f"k{i}")) and row.state == "DONE" for i in range(20)):
             break
         time.sleep(0.005)

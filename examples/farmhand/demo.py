@@ -311,8 +311,10 @@ class Demo:
             "saved_at_kill": saved, "repeated_after_kill": repeated,
             "turns_not_repeated": summary["turns_not_repeated"], "replies": dict(self.replies),
         }
+        problems = failures(found, repeated)
+        self.result.update(owner=found["owner"], failures=problems)
         if self.quiet:
-            return 0 if found["ok"] else 1
+            return 1 if problems else 0
 
         self.head("The ledger")
         print(f"  {'job':<10} {'event':<11} {'pen':>3} {'qty':>4} {'price':>6} {'amount':>8}  {'customer':<12} {'paid':<5} reading")
@@ -337,16 +339,31 @@ class Demo:
             f"had already saved: {saved}; of those, run again after the restart: {repeated}",
             f"over the whole run, checkpoints saved {summary['turns_not_repeated']} turns that a script starting "
             "again from the top after each failure would have run again",
-            f"owner asked {len(OWNER_SAYS)} times: 1 approved and recorded, 1 denied and not recorded",
+            f"owner asked {found['owner']['asked']} times: {found['owner']['approved_recorded']} approved and "
+            f"recorded, {found['owner']['denied_not_recorded']} denied and not recorded",
         ):
             print(f"  {line}")
-        if found["ok"]:
-            print("\n  PASS: every report is in the ledger exactly once, or not at all, as it should be.")
+        if problems:
+            print("\n  FAIL: " + "; ".join(problems) + ".")
         else:
-            print("\n  FAIL: the ledger does not match what was sent.")
+            print("\n  PASS: every report is in the ledger exactly once, or not at all, as it should be; what the "
+                  "owner\n  decided is what was recorded; no model turn saved before the kill ran again.")
         print(f"  Files: {self.out}")
-        print(f"  Every turn and attempt: python -m outlast report {db}")
-        return 0 if found["ok"] else 1
+        print(f"  Jobs, steps and turns of this run: uv run python -m outlast report {db}")
+        return 1 if problems else 0
+
+
+def failures(found: dict, repeated: int) -> list[str]:
+    """Why the demo does not pass, from the verdict on the ledger and the count of model
+    turns that ran a second time after the kill. Empty when it passes."""
+    problems = []
+    if found["lost"] or found["wrong"] or found["extra"]:
+        problems.append("the ledger does not match what was sent")
+    if not found["owner"]["ok"]:
+        problems.append("what the owner decided is not what the ledger shows")
+    if repeated:
+        problems.append(f"{repeated} model turn saved before the kill ran again after the restart")
+    return problems
 
 
 def expected_rows(sent: dict[str, tuple[str, str]]) -> dict[str, list[tuple]]:
@@ -367,7 +384,8 @@ def verdict(db: Path, sent: dict[str, tuple[str, str]]) -> dict:
 
     `lost` counts reports that should be there and have no row, `wrong` reports whose rows
     are not exactly their events (a changed number, a missing or a doubled event), and
-    `extra` reports with rows that should have none. `ok` only when all three are zero.
+    `extra` reports with rows that should have none. `owner` is counted from the approvals
+    the office stored. `ok` only when all three are zero and the owner's decisions match.
     """
     conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     try:
@@ -376,6 +394,7 @@ def verdict(db: Path, sent: dict[str, tuple[str, str]]) -> dict:
             "FROM farm_ledger ORDER BY id"
         ).fetchall()
         totals, debts = ledger.today(conn, DAY), ledger.owing(conn)
+        decided = dict(conn.execute("SELECT job_key, state FROM approvals").fetchall())
     finally:
         conn.close()
     found: dict[str, list[tuple]] = {}
@@ -388,10 +407,23 @@ def verdict(db: Path, sent: dict[str, tuple[str, str]]) -> dict:
         if rows and key in found and sorted(found[key], key=repr) != sorted(rows, key=repr)
     )
     extra = sum(1 for key in found if not expected.get(key))
+    # The owner: asked about exactly the reports the script says, and each one is in the
+    # ledger if and only if the stored decision is APPROVED.
+    scripted = {key: OWNER_SAYS[fixture] for key, (_, fixture) in sent.items() if fixture in OWNER_SAYS}
+    owner = {
+        "asked": len(decided),
+        "approved_recorded": sum(1 for key, state in decided.items() if state == "APPROVED" and key in found),
+        "denied_not_recorded": sum(1 for key, state in decided.items() if state == "DENIED" and key not in found),
+    }
+    owner["ok"] = (
+        set(decided) == set(scripted)
+        and all(decided[key] == ("APPROVED" if yes else "DENIED") for key, yes in scripted.items())
+        and owner["approved_recorded"] + owner["denied_not_recorded"] == len(decided)
+    )
     return {
-        "ok": lost == 0 and wrong == 0 and extra == 0,
+        "ok": lost == 0 and wrong == 0 and extra == 0 and owner["ok"],
         "should": sum(1 for rows in expected.values() if rows),
-        "lost": lost, "wrong": wrong, "extra": extra,
+        "lost": lost, "wrong": wrong, "extra": extra, "owner": owner,
         "table": table, "totals": totals, "debts": debts,
     }
 

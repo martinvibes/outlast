@@ -5,7 +5,7 @@
 [![ci](https://github.com/martinvibes/outlast/actions/workflows/ci.yml/badge.svg)](https://github.com/martinvibes/outlast/actions/workflows/ci.yml)
 Python 3.12 · `openminion==0.1.27` · MIT · entry for Cortensor Hackathon #5
 
-Cortensor's public Portal statistics for the week to 2026-12-17 show 54.0 % of 3,076 requests failing. OpenMinion's `cortensor-portal` preset sends each request once, with no retry. An agent that needs five turns in a row therefore finishes about one run in ten there, and a crash in the middle throws away the turns that had already answered.
+Cortensor's public Portal statistics for the week to 2026-12-17 show 54.0 % of 3,076 requests failing. OpenMinion's `cortensor-portal` preset sends each request once, with no retry. By arithmetic on that week's hourly figures, a script that needs five answers in a row finishes about one run in eight (12.7 %); in our offline replay of those rates, 11 of 120 finished. Neither has been measured on the live Portal yet. A crash in the middle throws away the turns that had already answered.
 
 Outlast makes each agent turn a checkpointed step of a job. The job survives failed requests, slow turns, a killed process, a restart, a cut link between two services, and a person who takes hours to approve something. A turn whose answer was saved is not asked again, and a result is written exactly once.
 
@@ -15,15 +15,27 @@ This repository holds three things:
 - **Farmhand**, an application built on it: staff of a poultry farm report in English or Nigerian Pidgin, and the reports become a ledger the owner can trust ([examples/farmhand](examples/farmhand)).
 - **What building them showed about OpenMinion 0.1.27**: what worked, what broke and what should improve, each with an offline reproduction ([WHAT_WE_LEARNED.md](WHAT_WE_LEARNED.md)).
 
+Where to look, by what the hackathon asks for:
+
+| Asked for | Where |
+| --- | --- |
+| A working agent, shown running | `make demo`, below. CI runs it on every push |
+| OpenMinion as a meaningful part of the runtime | [SDK_WORKFLOW.md](SDK_WORKFLOW.md) |
+| The building blocks tested, with bugs and rough edges | [BUILDING_BLOCKS_TESTED.md](BUILDING_BLOCKS_TESTED.md) |
+| What worked, what broke, what should improve | [WHAT_WE_LEARNED.md](WHAT_WE_LEARNED.md) |
+| Reproducible bugs | [UPSTREAM.md](UPSTREAM.md): eight drafted reports, each with a script and a test that fails once upstream fixes it |
+| Measurements and their data | [docs/results/](docs/results) |
+| What is not done | [STATUS.md](STATUS.md) |
+
 ## Run it
 
 ```bash
 git clone https://github.com/martinvibes/outlast && cd outlast
-uv sync       # Python 3.12 and every dependency, pinned by uv.lock
+uv sync       # needs uv (https://docs.astral.sh/uv/); installs Python 3.12 and every dependency, pinned by uv.lock
 make demo     # about 30 seconds; no keys, no accounts, no network
 ```
 
-`make demo` runs the whole application on one machine: two services that talk over OpenMinion A2A, real OpenMinion agent turns against a stand-in model that fails half of its requests on purpose, and a SIGKILL of the office service in the middle of the work. It ends with the ledger and with checks computed from it. The exit code is 0 only when every report is in the ledger exactly once and nothing else is. One run, abridged:
+`make demo` runs the whole application on one machine: two services that talk over OpenMinion A2A, real OpenMinion agent turns against a stand-in model that fails half of its requests on purpose, and a SIGKILL of the office service in the middle of the work. It ends with the ledger and with checks computed from it and from the office's job store. The exit code is 0 only when every report is in the ledger exactly once and nothing else is, the owner's stored decisions are what was recorded, and no model turn saved before the kill ran again after it. One run, abridged:
 
 ```text
 == Setting up
@@ -63,7 +75,8 @@ make demo     # about 30 seconds; no keys, no accounts, no network
   office killed 1 time with 4 jobs unfinished; model turns they had already saved: 1; of those, run again after the restart: 0
   owner asked 2 times: 1 approved and recorded, 1 denied and not recorded
 
-  PASS: every report is in the ledger exactly once, or not at all, as it should be.
+  PASS: every report is in the ledger exactly once, or not at all, as it should be; what the owner
+  decided is what was recorded; no model turn saved before the kill ran again.
 ```
 
 Real in the demo: the OpenMinion agent turns, A2A over HTTP between two processes, the kill, the SQLite files. Stood in: the model (it answers from fixtures and misreads one price on purpose), the chat app, the owner, and the waits between tries, which are shortened so that the run fits in half a minute.
@@ -78,6 +91,8 @@ Everything below is **offline**: a stand-in model on one machine, failing reques
 | --- | ---: | ---: | ---: |
 | Briefs finished | 11 of 120 | 113 of 120 | 120 of 120 |
 | Model requests sent | 393 | 13,576 | 1,790 |
+
+The middle column is the simplest retry: the same script started again from the top after each failure. A script that retries each turn itself and keeps the answers in memory would send about as many requests as the job. What it would not have is those answers after its process stops, which is what the kill in the demo and the next table are about.
 
 **3,000 jobs between two services under process kills, freezes and link cuts** ([docs/results/chaos-offline.md](docs/results/chaos-offline.md)):
 
@@ -94,26 +109,30 @@ In the first row another 31 jobs were recorded but their sender was never told. 
 The full account, with a test or script for every claim, is [WHAT_WE_LEARNED.md](WHAT_WE_LEARNED.md). In short:
 
 1. **A2A background jobs lose work in five ways** (a failed job is final for its key, queued jobs are lost on restart, a key reused with other arguments returns the old job, a running job gets no heartbeat, and read-only `a2actl` commands can fail another process's job). Direct A2A calls do not have these problems, so Outlast uses calls and keeps its own job store.
-2. **The Portal preset does not retry**, by design and with a stated reason. What that means for an agent of several turns is not stated anywhere; the first table above is the measurement.
-3. **Agents that start at the same moment in one process break each other**: runs fail with `Alembic upgrade failed`, and the process can be killed by SIGBUS. This killed our own demo in 5 of 85 runs before we found it; it had not been reported upstream. Outlast now builds one agent runtime at a time.
+2. **The Portal preset does not retry**, by design and with a stated reason. We did not find what that means for an agent of several turns in the preset's notes or the documentation we read; the first table above is our measurement of it, offline.
+3. **Agents that start at the same moment in one process break each other**: runs fail with `Alembic upgrade failed`, and the process can be killed by SIGBUS. This killed our own demo in 5 of 87 runs before we found it ([docs/results/demo-repeats.md](docs/results/demo-repeats.md)); our search of the upstream issues on 2026-12-18 found no report of it. Outlast now builds one OpenMinion runtime at a time, through the public `APIRuntime`, and hands it to the agent.
 4. **One turn is two or three model requests, and eight when it calls one tool.** On a network where requests fail and are not retried, that decides whether a turn can finish at all.
 5. **`output_type` validates the reply but never shows the model the schema** (upstream #853).
+6. **A provider's error text is kept as it came.** If a provider repeats the key it was sent in an error, the key ends up in OpenMinion's state files in the home. Outlast removes secret values from every error text before it stores one ([outlast/redact.py](outlast/redact.py)); it does not touch OpenMinion's files. This one is not yet drafted as an upstream report.
 
 Eight reports (U1 to U8) and one comment with measurements for an existing issue are drafted in [docs/upstream/](docs/upstream) and listed in [UPSTREAM.md](UPSTREAM.md), each with a reproduction. None has been filed yet. Each has a canary test that fails when a new OpenMinion release fixes it:
 
 ```bash
-make canaries                                                # about 4 minutes
+make canaries                                                # 34 tests, about 4.5 minutes
 uv run python docs/upstream/repro/u8_concurrent_agent_start.py   # one finding at a time
 ```
 
 ## How it uses the SDK
 
+One piece of work followed through the SDK, stage by stage, is in [SDK_WORKFLOW.md](SDK_WORKFLOW.md). In short:
+
 | OpenMinion building block | Where |
 | --- | --- |
 | `Agent`, `Agent.run(timeout_seconds=...)`, a new `session_id` per attempt | [outlast/agent_turn.py](outlast/agent_turn.py); every model step of both examples |
+| `APIRuntime.from_config_path(...)` and `Agent(runtime=...)` | The same file: one runtime is built at a time, the turn runs on it, and it is closed after the turn |
 | Typed output, `output_type=` a pydantic model | `Plan` and `Check` in [examples/long_brief/brief.py](examples/long_brief/brief.py), `ReportDraft` in [examples/farmhand/reading.py](examples/farmhand/reading.py) |
 | `ProviderError`, `TurnTimeoutError`, `AgentOutputValidationError` | [outlast/errors.py](outlast/errors.py): try again, ask differently, or give up |
-| A2A calls over HTTP with a bearer token and idempotency keys: `A2ARuntime`, `A2AHTTPServer`, `HTTPTransport`, `Envelope`, `SQLiteStateStore` | [outlast/a2a_adapter.py](outlast/a2a_adapter.py), the only file that imports the A2A module |
+| A2A calls over HTTP with a bearer token and idempotency keys: `A2ARuntime`, `A2AHTTPServer`, `HTTPTransport`, `Envelope`, `SQLiteStateStore` | [outlast/a2a_adapter.py](outlast/a2a_adapter.py), the only file of the library that imports the A2A module (the benchmark's stock arms in [outlast/chaos/baseline.py](outlast/chaos/baseline.py) use it directly, to be measured against) |
 | A2A background jobs | The same file, for an optional live view only, with a heartbeat thread |
 | `@tool(min_scope="READ_ONLY")` | Measured in [tests/integration/test_stub_tools.py](tests/integration/test_stub_tools.py), then left out of the workflows on purpose: eight requests per turn |
 | `openminion setup` presets (`cortensor-portal`, `groq`, `custom-openai-compatible`) and one `OPENMINION_HOME` per provider | [examples/long_brief/profiles.py](examples/long_brief/profiles.py) |
@@ -134,7 +153,8 @@ class Summarise:
     @step(kind="model")   # tried again after a failure, with backoff, up to 60 times
     def draft(ctx):
         turn = ctx.agent_turn(
-            lambda: Agent(instructions="Summarise the note in one short line."),
+            # Outlast builds the OpenMinion runtime, one at a time, and passes it in.
+            lambda runtime: Agent(instructions="Summarise the note in one short line.", runtime=runtime),
             ctx.input["text"],
             timeout_seconds=900,
         )
@@ -160,13 +180,13 @@ One staff message becomes one job with seven steps ([examples/farmhand/office.py
 | --- | --- | --- |
 | `read` | model | An OpenMinion agent turns the message into typed events |
 | `check` | code | Refuses a message with no farm event; lists every number and customer that is not in the message |
-| `second_read` | model | An independent second reading by another agent |
+| `second_read` | model | An independent second reading by another agent; skipped after 8 failed tries |
 | `compare` | code | The two readings, field by field |
 | `anomaly` | code | Farm rules: many deaths, an unusual price, an unknown customer |
 | `approve` | wait | Anything listed above goes to the owner; the job waits, across restarts, for as long as that takes |
-| `commit` | effect | The ledger rows are written exactly once |
+| `commit` | effect | The ledger rows are written exactly once, marked `agree`, `single_read` or `owner_approved` |
 
-A number reaches the ledger without the owner only when code found it in the message and both readings agree. No model step can write. There are 30 synthetic fixture messages (14 English, 16 Pidgin); how well a real model reads them has not been measured yet.
+A number reaches the ledger without the owner only when code found it in the message and, where there are two readings, both agree on what it means. When the second reading could not be had, the row is marked `single_read` (or the report goes to the owner, with `single_read="ask_owner"`). A report that leaves out a detail the ledger needs, such as the price of a sale, is refused with the reason after three readings. No model step can write. There are 30 synthetic fixture messages (14 English, 16 Pidgin); how well a real model reads them has not been measured yet.
 
 ## Reproduce everything
 
@@ -174,12 +194,12 @@ A number reaches the ledger without the owner only when code found it in the mes
 | --- | --- | --- | --- |
 | `make demo` | The application end to end, with a kill in the middle | nothing | 30 s |
 | `make test` | The fast tests | nothing | 2 min |
-| `make test-all` | Every test that needs no key, with real processes and kills | nothing | 15 min |
-| `make canaries` | The upstream findings still reproduce on the pinned OpenMinion | nothing | 4 min |
-| `make brief-smoke` | Three briefs run three ways | nothing | 1 min |
+| `make test-all` | Every test that needs no key, with real processes and kills | nothing | 18 min |
+| `make canaries` | The upstream findings still reproduce on the pinned OpenMinion | nothing | 4.5 min |
+| `make brief-smoke` | Three briefs run three ways | nothing | 40 s |
 | `make brief-offline` | The first table above, one seed of 40 briefs | nothing | 20 to 60 min |
 | `make chaos-smoke`, `make chaos` | The second table above, small and full | nothing | 1 min, 85 min |
-| `python -m outlast report <store.db>` | Every job, step, attempt and turn of a run | a store file | seconds |
+| `uv run python -m outlast report <store.db>` | A summary of a run: jobs by state, attempts and failure causes per step, agent turns that answered | a store file | seconds |
 | [docs/runbooks/live.md](docs/runbooks/live.md) | The same against Groq and the Cortensor Portal | keys | not run yet |
 
 CI runs the lint, the fast tests and the demo on Linux for every push ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
@@ -200,7 +220,7 @@ outlast/chaos/         the benchmark; outlast/testing/ has the stand-in model an
 examples/quickstart.py the smallest job
 examples/long_brief/   a five-turn agent measured three ways
 examples/farmhand/     the application and its demo
-tests/                 more than 500 tests; tests/canaries pin the upstream findings
+tests/                 more than 600 tests; tests/canaries pin the upstream findings
 docs/results/          the measurements and their data
 docs/upstream/         the drafted reports and their reproductions
 docs/decisions/        the decisions made while building, with what each costs if wrong

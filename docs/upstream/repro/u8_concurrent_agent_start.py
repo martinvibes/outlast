@@ -1,9 +1,12 @@
 # Agents that first run at the same moment in one process break each other: the storage
 # migrations run at every agent's first run, with a snapshot each time and no lock.
 #
-#   python docs/upstream/repro/u8_concurrent_agent_start.py
+#   python docs/upstream/repro/u8_concurrent_agent_start.py              # the failure
+#   python docs/upstream/repro/u8_concurrent_agent_start.py --with-lock  # the same, with the proposed fix
 #
 # Offline: a local stand-in model, a temporary OPENMINION_HOME per trial. About a minute.
+# --with-lock changes nothing on disk: each child process wraps MigrationRunner.migrate in
+# one lock before its agents run, which is the fix proposed in the issue.
 import collections
 import os
 import subprocess
@@ -15,6 +18,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 TRIALS, THREADS, RUNS_EACH = 4, 2, 40
+WITH_LOCK = "--with-lock" in sys.argv[1:]
 
 CHILD = r"""
 import collections, sys, threading
@@ -22,6 +26,14 @@ from openminion import Agent
 
 threads, each = int(sys.argv[1]), int(sys.argv[2])
 seen, lock = collections.Counter(), threading.Lock()
+
+if sys.argv[3:] == ["lock"]:  # the proposed fix: one storage migration at a time in this process
+    from openminion.modules.storage.migrations.runner import MigrationRunner
+    one_at_a_time, migrate = threading.Lock(), MigrationRunner.migrate
+    def locked(self, *args, **kwargs):
+        with one_at_a_time:
+            return migrate(self, *args, **kwargs)
+    MigrationRunner.migrate = locked
 
 def runs():
     for _ in range(each):
@@ -66,13 +78,15 @@ def snapshots(env: dict[str, str]) -> list[Path]:
 
 def agents(env: dict[str, str], threads: int, each: int) -> subprocess.CompletedProcess:
     command = [sys.executable, "-X", "faulthandler", "-c", CHILD, str(threads), str(each)]
+    command += ["lock"] if WITH_LOCK else []
     return subprocess.run(command, env=env, capture_output=True, text=True)
 
 
 stub = ThreadingHTTPServer(("127.0.0.1", 0), StubModel)
 threading.Thread(target=stub.serve_forever, daemon=True).start()
 url = f"http://127.0.0.1:{stub.server_port}/v1"
-print(f"openminion {version('openminion')}, {THREADS} threads")
+print(f"openminion {version('openminion')}, {THREADS} threads"
+      + (", with the proposed lock around MigrationRunner.migrate" if WITH_LOCK else ""))
 
 # 1. One agent after another: what each first run leaves on disk.
 env = new_home(url)

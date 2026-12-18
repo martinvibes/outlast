@@ -2,13 +2,14 @@
 
     uv run python -m examples.quickstart "Pen 3 lost 12 birds overnight and we called the vet."
 
-It needs a provider set up for OpenMinion (`openminion setup`), like any Agent. Stop it
-half way and run it again with the same key: the turn that already answered is not run
-again, and the line is saved once.
+It needs a provider set up for OpenMinion (`openminion setup`), like any Agent. The job's
+key is made from the text, so the same command is the same job: stop it half way and run
+it again, and the turn that already answered is not run again and the line is saved once.
 """
 
 from __future__ import annotations
 
+import hashlib
 import sys
 import time
 from pathlib import Path
@@ -27,7 +28,8 @@ class Summarise:
     @step(kind="model")  # tried again after a failure, with backoff, up to 60 times
     def draft(ctx):
         turn = ctx.agent_turn(
-            lambda: Agent(instructions="Summarise the note in one short line."),
+            # Outlast builds the OpenMinion runtime, one at a time, and passes it in.
+            lambda runtime: Agent(instructions="Summarise the note in one short line.", runtime=runtime),
             ctx.input["text"],
             timeout_seconds=900,
         )
@@ -48,7 +50,7 @@ def main(text: str, *, path: str | Path = "quickstart.db", key: str | None = Non
     store.connection().execute("CREATE TABLE IF NOT EXISTS notes (job_key TEXT PRIMARY KEY, line TEXT)")
     worker = Worker(store, registry)
     worker.start()
-    key = key or f"note-{int(time.time())}"
+    key = key or f"note-{hashlib.sha256(text.encode()).hexdigest()[:12]}"
     store.accept(key, "me", "note.summarise", {"text": text})  # durable from this line on
     worker.wake()
     while (job := store.get(key)).state not in ("DONE", "DEAD", "REJECTED"):

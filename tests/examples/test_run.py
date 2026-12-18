@@ -147,6 +147,24 @@ def test_a_missing_key_stops_the_command_before_anything_is_sent(stub, tmp_path,
     assert stub.requests == [] and not out.exists()
 
 
+def test_a_stopped_run_says_which_folder_continues_it(tmp_path, monkeypatch, capsys):
+    """Without --out the folder is named after the time, so the same command typed again
+    would start a new run. The message gives the folder to pass."""
+    import examples.long_brief.__main__ as cli
+
+    def stopped(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "run", stopped)
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["--provider", "stub-portal", "--runs", "1"]) == 130
+    said = capsys.readouterr().err.strip()
+    assert said.startswith("long_brief: stopped. To continue this run, add: --out runs/long_brief/")
+    assert said.endswith("-stub-portal")
+    assert cli.main(["--provider", "stub-portal", "--runs", "1", "--out", "mine"]) == 130
+    assert capsys.readouterr().err.strip() == "long_brief: stopped. Run the same command again to continue."
+
+
 def test_a_second_run_into_the_same_folder_must_have_the_same_settings(stub, tmp_path, capsys):
     stub.script = competent()
     out = tmp_path / "run"

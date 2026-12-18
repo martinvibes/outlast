@@ -191,6 +191,30 @@ def test_an_incomplete_reading_is_asked_for_again(stub, bench):
     assert [e.data["failure"] for e in failed] == ["validation"]
 
 
+def test_a_report_that_leaves_out_a_detail_is_refused_with_what_is_missing(stub, bench):
+    """A sale whose price is not in the message cannot be read into one, however often
+    the model is asked. After three readings, the last by the lenient reader, the job
+    ends with the reason, so the staff member can send the price. It does not spend the
+    budget of 60 turns and then rest as dead."""
+    text = "Sold 30 crates to Chinedu, he will pay tomorrow"
+    half = [{"kind": "sale", "crates": 30, "customer": "Chinedu", "paid": False}]
+    stub.script = reader(FIXTURES, first={text: half}, second={text: half})
+    job = run_job(bench, text)
+    assert job.state == "REJECTED", job.error
+    assert job.error == {"type": "Reject", "reason": "the reading is incomplete after three tries: sale needs unit_price"}
+    assert attempts(bench) == {"read": 3} and rows(bench) == []
+    assert readings(stub) == ["read", "read", "read"]
+
+
+def test_a_second_reading_that_stays_incomplete_does_not_refuse_a_complete_first_one(stub, bench):
+    text = TEXT["m08"]  # "Sold 30 crates to Chinedu at 4.9k, paid in full"
+    half = [{"kind": "sale", "crates": 30, "customer": "Chinedu", "paid": True}]
+    stub.script = reader(FIXTURES, second={text: half})
+    job = run_job(bench, text, second_budget=4)
+    assert job.state == "DONE", job.error
+    assert rows(bench) == [("tg:7:1", 0, "sale", None, 30, 4900, 147_000, "Chinedu", 1, "single_read")]
+
+
 def test_a_job_without_a_text_or_a_day_is_refused(stub, bench):
     stub.script = reader(FIXTURES)
     register(bench.registry, db_path=bench.path, timeout=60.0, clock=bench.clock)

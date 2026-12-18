@@ -14,6 +14,7 @@ pytestmark = pytest.mark.slow
 
 FIXTURES = load_fixtures()
 TEXT = {f["id"]: f["text"] for f in FIXTURES}
+ONE_TURN = 9  # requests OpenMinion makes for one turn on this profile before the turn fails
 
 
 def test_a_reader_that_reads_every_message_right_scores_thirty_of_thirty(stub):
@@ -42,7 +43,7 @@ def test_wrong_readings_are_counted_and_split_by_whether_code_alone_would_stop_t
         return base(body)
 
     stub.script = script
-    report = measure(PROFILES["stub"])
+    report = measure(PROFILES["stub"], pause=0)
     assert (report["exact"], report["different"], report["no_answer"]) == (27, 2, 1)
     assert (report["stopped_by_code"], report["not_stopped_by_code"]) == (1, 1)
     rows = {row["id"]: row for row in report["rows"]}
@@ -50,9 +51,40 @@ def test_wrong_readings_are_counted_and_split_by_whether_code_alone_would_stop_t
     assert rows["m26"]["ungrounded"] == ["sale unit_price 4800 is not in the message"]
     assert rows["m21"]["outcome"] == "different" and rows["m21"]["stopped_by_code"] is False
     assert rows["m03"]["outcome"] == "no_answer" and rows["m03"]["error_type"] == "ProviderError"
+    assert rows["m03"]["tries"] == 4 and rows["m01"]["tries"] == 1
 
 
 def test_a_limit_reads_only_the_first_messages(stub):
     stub.script = reader(FIXTURES)
     report = measure(PROFILES["stub"], limit=3)
     assert report["messages"] == 3 and [row["id"] for row in report["rows"]] == ["m01", "m02", "m03"]
+
+
+def test_a_message_whose_turn_fails_is_read_again(stub):
+    """On a provider that fails half its requests, one try each would leave half the
+    messages with no reading, and the page would measure the provider, not the reader."""
+    base = reader(FIXTURES)
+    failed: list[int] = []
+
+    def script(body: dict) -> StubReply:
+        task = task_of(body)
+        if request_kind(body) == "entry" and task and task[1] == TEXT["m02"] and len(failed) < ONE_TURN:
+            failed.append(1)
+            return StubReply(status=502, content="bad gateway")
+        return base(body)
+
+    stub.script = script
+    report = measure(PROFILES["stub"], limit=3, pause=0)
+    assert (report["exact"], report["no_answer"], report["read_again"]) == (3, 0, 1)
+    assert [row["tries"] for row in report["rows"]] == [1, 2, 1]
+    assert "1 needed more than one try" in render(report)
+
+
+def test_a_key_the_provider_repeats_is_not_written_to_the_record(stub, monkeypatch):
+    key = "gsk_FAKEKEY0123456789abcdefXYZ"
+    monkeypatch.setenv("GROQ_API_KEY", key)
+    stub.script = lambda body: StubReply(status=401, content=f"Incorrect API key provided: {key}")
+    report = measure(PROFILES["stub"], limit=1, tries=1)
+    row = report["rows"][0]
+    assert row["outcome"] == "no_answer" and "Incorrect API key provided: ***" in row["error"]
+    assert key not in str(report)

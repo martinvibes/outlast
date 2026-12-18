@@ -531,3 +531,11 @@ def test_a_client_that_speaks_as_someone_else_is_refused_when_the_deliverer_is_b
     Named.from_agent = SENDER
     Deliverer(box, Named())
     box.close()
+
+
+def test_a_token_in_an_unreachable_error_is_not_kept_in_the_outbox(rig, monkeypatch):
+    token = "tok_FAKE0123456789abcdefXYZ"
+    monkeypatch.setenv("OUTLAST_A2A_TOKEN", token)
+    rig.worker.script = [Unreachable(f"401 for bearer {token}")]
+    rig.step(400)
+    assert rig.row().last_error == "unreachable: 401 for bearer ***"

@@ -24,6 +24,8 @@ One report is one Outlast job with seven steps ([office.py](office.py)):
 
 A number reaches the ledger without the owner only when code found it in the message and, where there are two readings, both agree on what it means. No model step can write to the ledger.
 
+A report that leaves out a detail the ledger needs, such as the price of a sale, cannot be read into one however often the model is asked. After three readings, the last by a lenient reader, the job is refused with what is missing ("the reading is incomplete after three tries: sale needs unit_price"), so the staff member can send it again with the detail.
+
 The readers have no tools. On OpenMinion 0.1.27 a turn that calls one tool makes eight model requests, and behind the Cortensor Portal preset no request is retried, so a tool-using turn would rarely finish. What a reader would have looked up (pens, usual prices, known customers) is checked by code after the reading.
 
 ## Files
@@ -35,8 +37,8 @@ The readers have no tools. On OpenMinion 0.1.27 a turn that calls one tool makes
 | [ledger.py](ledger.py) | The ledger tables, the farm rules and the day's summary |
 | [office.py](office.py) | The workflow above |
 | [standin.py](standin.py) | The offline stand-in reader: answers from the fixtures, fails on purpose |
-| [demo.py](demo.py) | Two services, a failing model, a SIGKILL, and a verdict computed from the ledger |
-| [accuracy.py](accuracy.py) | One reading of each fixture by a provider's model, compared with what it should give |
+| [demo.py](demo.py) | Two services, a failing model, a SIGKILL, and a verdict computed from the ledger and the office's job store |
+| [accuracy.py](accuracy.py) | One reading of each fixture by a provider's model, compared with what it should give; a turn that fails is tried again, up to four times |
 
 ## What the demo does not show
 

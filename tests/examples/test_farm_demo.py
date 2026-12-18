@@ -72,3 +72,46 @@ def test_the_verdict_fails_when_the_ledger_is_not_what_was_sent(played, tmp_path
     target.close()
     verdict = demo.verdict(copy, played.sent)
     assert not verdict["ok"] and verdict[field] == 1
+
+
+def _copy_of(played, tmp_path):
+    copy = tmp_path / "office.db"
+    source, target = sqlite3.connect(played.out / "office.db"), sqlite3.connect(copy)
+    with target:
+        source.backup(target)
+    source.close()
+    return copy, target
+
+
+def test_what_the_owner_was_asked_is_counted_from_the_store(played):
+    assert played.result["owner"] == {"asked": 2, "approved_recorded": 1, "denied_not_recorded": 1, "ok": True}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "DELETE FROM approvals WHERE job_key = 'tg:11:4'",
+        "UPDATE approvals SET state = 'APPROVED' WHERE job_key = 'tg:12:4'",
+        "UPDATE approvals SET state = 'DENIED' WHERE job_key = 'tg:11:4'",
+        "UPDATE approvals SET state = 'PENDING', decided_by = NULL WHERE job_key = 'tg:11:4'",
+    ],
+    ids=["recorded without the owner being asked", "approved yet not recorded", "denied yet recorded", "never answered"],
+)
+def test_the_verdict_fails_when_the_owners_decisions_do_not_match_the_ledger(played, tmp_path, change):
+    """A number that needed the owner is in the ledger only because the owner approved it:
+    the demo checks that against the approvals the office stored, it does not just say so."""
+    copy, target = _copy_of(played, tmp_path)
+    assert demo.verdict(copy, played.sent)["ok"]
+    with target:
+        target.execute(change)
+    target.close()
+    verdict = demo.verdict(copy, played.sent)
+    assert not verdict["ok"] and not verdict["owner"]["ok"]
+    assert (verdict["lost"], verdict["wrong"], verdict["extra"]) == (0, 0, 0)
+
+
+def test_the_demo_fails_when_a_turn_saved_before_the_kill_ran_again(played):
+    found = demo.verdict(played.out / "office.db", played.sent)
+    assert played.result["failures"] == [] and demo.failures(found, repeated=0) == []
+    assert demo.failures(found, repeated=1) == ["1 model turn saved before the kill ran again after the restart"]
+    assert demo.failures({**found, "ok": False, "lost": 1}, repeated=0) == ["the ledger does not match what was sent"]

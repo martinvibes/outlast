@@ -2,12 +2,12 @@
 
     python -m examples.long_brief --provider stub-portal --runs 20 --fail replay
     python -m examples.long_brief --provider portal --preflight
-    python -m examples.long_brief --provider portal --runs 20
+    python -m examples.long_brief --provider portal --runs 20 --out runs/long_brief/portal
 
 Exit code 0 when the run (or the preflight) went through, 2 when it could not start: a
 missing key, a model the provider does not offer, options that do not go together, or a
-folder that was started with other settings. Run the same command again to continue a run
-that was interrupted.
+folder that was started with other settings. A run that was interrupted continues when the
+same command is given its folder with --out; without --out every run gets a new folder.
 """
 
 from __future__ import annotations
@@ -66,7 +66,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"long_brief: the provider could not be asked ({type(exc).__name__})", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
-        print("long_brief: stopped. Run the same command again to continue.", file=sys.stderr)
+        # Without --out the folder is named after the time: the same command would start anew.
+        how = "Run the same command again to continue." if args.out else f"To continue this run, add: --out {out}"
+        print(f"long_brief: stopped. {how}", file=sys.stderr)
         return 130
     print(render(report))
     print(f"run folder: {out}", file=sys.stderr)

@@ -74,15 +74,19 @@ def message_for(step_name: str, text: str) -> str:
     return f"Task: {_TASK[step_name]}.\nReport:\n{text}\nEnd of report."
 
 
-def agent_for(step_name: str, *, session_id: str, fallback: bool = False) -> Callable[[], Agent]:
+def agent_for(step_name: str, *, session_id: str, fallback: bool = False) -> Callable[..., Agent]:
     """A factory for the agent of one reading. `fallback=True` gives it no output type:
-    its reply comes back as text and `read_draft` reads it."""
+    its reply comes back as text and `read_draft` reads it.
 
-    def make() -> Agent:
+    Inside a job, Outlast builds the OpenMinion runtime and passes it in as `runtime`;
+    called with nothing, the agent builds its own at its first run."""
+
+    def make(runtime: Any = None) -> Agent:
         return Agent(
             instructions=_INSTRUCTIONS[step_name],
             output_type=None if fallback else ReportDraft,
             session_id=session_id,
+            runtime=runtime,
         )
 
     return make
@@ -123,6 +127,11 @@ def _reading(ctx: Any, timeout: float) -> dict:
             raise OutputInvalid(f"the reply is not a reading: {exc}") from exc
     draft = tidy(output)
     wrong = problems(draft)
+    if wrong and name == "read" and turn.used_fallback:
+        # The third reading, this one by the lenient reader, and a detail is still missing.
+        # The report does not say it: asking again would spend the whole budget and leave
+        # the job dead. End it with the reason, so the staff member can send the detail.
+        raise Reject("the reading is incomplete after three tries: " + "; ".join(wrong))
     if wrong:
         raise OutputInvalid("; ".join(wrong))
     return draft.model_dump(exclude_none=True)

@@ -23,6 +23,7 @@ import uuid
 
 from outlast.backoff import Backoff
 from outlast.errors import WorkerAlreadyRunning, classify
+from outlast.redact import scrub
 from outlast.store import DEAD, REJECTED, RETRY_WAIT, RUNNING, Job, JobStore, StepRow
 from outlast.testing import crash
 from outlast.workflow import DEFAULT_REGISTRY, Context, Park, Registry, StepSpec, to_json_value
@@ -246,7 +247,7 @@ class Worker:
                 with self._active_lock:
                     self._internal_errors.pop(job_key, None)
                 self.store.mark_dead(job_key, {
-                    "type": "InternalError", "message": f"{type(exc).__name__}: {exc}"[:500],
+                    "type": "InternalError", "message": scrub(f"{type(exc).__name__}: {exc}")[:500],
                 }, owner=me)
             else:
                 delay = self.backoff.delay(count, self._rng)
@@ -292,10 +293,11 @@ class Worker:
         self, job: Job, seq: int, spec: StepSpec, row: StepRow, exc: BaseException, last: bool, me: str
     ) -> bool:
         kind = classify(exc)
-        error = {"type": type(exc).__name__, "message": str(exc)[:500], "kind": kind}
+        error = {"type": type(exc).__name__, "message": scrub(str(exc))[:500], "kind": kind}
         store = self.store
         if kind == "reject":
             reason = getattr(exc, "reason", str(exc))
+            reason = scrub(reason) if isinstance(reason, str) else reason
             store.step_failed(job.job_key, me, seq, kind=kind,
                               error={"type": "Reject", "reason": reason}, to_state=REJECTED)
             return False

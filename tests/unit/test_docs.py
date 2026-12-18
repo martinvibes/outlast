@@ -52,9 +52,16 @@ def test_no_document_carries_a_placeholder(document):
 
 
 def test_the_documents_a_judge_reads_first_are_there():
-    for name in ("README.md", "WHAT_WE_LEARNED.md", "STATUS.md", "RELEASE.md", "PROJECTS.yml", "LICENSE",
+    for name in ("README.md", "WHAT_WE_LEARNED.md", "BUILDING_BLOCKS_TESTED.md", "SDK_WORKFLOW.md",
+                 "STATUS.md", "RELEASE.md", "PROJECTS.yml", "LICENSE",
                  "docs/results/chaos-offline.md", "docs/results/long-brief-offline.md"):
         assert (ROOT / name).is_file(), name
+
+
+def test_the_readme_points_at_the_notes_the_rules_ask_for():
+    readme = (ROOT / "README.md").read_text()
+    for name in ("WHAT_WE_LEARNED.md", "BUILDING_BLOCKS_TESTED.md", "SDK_WORKFLOW.md"):
+        assert f"]({name})" in readme, f"README.md has no link to {name}"
 
 
 def test_the_readme_quotes_the_numbers_that_are_in_the_result_files():
@@ -79,3 +86,49 @@ def test_the_readme_quotes_the_numbers_that_are_in_the_result_files():
     for arm in (by_hand, ours):
         assert f"{arm['counts']['completed']:,} of {arm['business_keys']:,} | 0 | 0 | {arm['model_requests']:,} |" in readme
         assert f"{round(arm['time_to_record']['p95']):,} s" in readme
+
+
+def test_the_storage_figures_are_the_ones_in_the_results_file():
+    runs = json.loads((ROOT / "docs/results/long-brief-offline/home-sizes.json").read_text())["runs"]
+    for name in ("WHAT_WE_LEARNED.md", "BUILDING_BLOCKS_TESTED.md"):
+        text = (ROOT / name).read_text()
+        for run in runs.values():
+            assert f"{run['turn_attempts']:,}" in text, name
+            assert f"{run['home_bytes'] / 1e9:.2f}" in text, name
+    learned = (ROOT / "WHAT_WE_LEARNED.md").read_text()
+    for run in runs.values():
+        assert run["snapshot_files"] == 2 * (run["turn_attempts"] + 1)  # one pair per first run, and setup's
+        assert f"{run['snapshot_bytes'] / 1e6:.0f}" in learned
+    first = runs["offline-portal-s1"]
+    assert f"{first['telemetry_db_bytes'] / 1e6:.0f} MB" in learned
+
+
+
+def _tally(name: str) -> tuple[int, int]:
+    """Runs and failed runs in one saved summary of repeated demo runs."""
+    codes = re.findall(r"exit (\d+)", (ROOT / "docs/results/demo-repeats" / name).read_text())
+    return len(codes), sum(code != "0" for code in codes)
+
+
+def test_the_repeated_demo_figures_are_the_ones_in_the_saved_summaries():
+    before, with_lock, public = (
+        _tally("before-start-lock.txt"), _tally("with-start-lock.txt"), _tally("public-runtime-route.txt")
+    )
+    assert before == (87, 5) and with_lock == (100, 0) and public[1] == 0 and public[0] >= 20
+    page = (ROOT / "docs/results/demo-repeats.md").read_text()
+    for runs, failed in (before, with_lock, public):
+        assert f"| {runs} | {runs - failed} | {failed} |" in page
+    for name in ("README.md", "WHAT_WE_LEARNED.md"):
+        assert "5 of 87" in (ROOT / name).read_text(), name
+    for name in ("README.md", "WHAT_WE_LEARNED.md", "STATUS.md", "docs/upstream/U8-concurrent-agent-start.md"):
+        text = (ROOT / name).read_text()
+        assert "5 of 85" not in text and "_ensure_runtime()" not in text, name
+
+
+def test_the_u8_draft_shows_the_script_and_the_output_it_was_written_from():
+    draft = (ROOT / "docs/upstream/U8-concurrent-agent-start.md").read_text()
+    script = (ROOT / "docs/upstream/repro/u8_concurrent_agent_start.py").read_text().rstrip()
+    assert script in draft
+    for name in ("u8-output.txt", "u8-output-with-lock.txt"):
+        saved = (ROOT / "docs/upstream/repro" / name).read_text().rstrip()
+        assert saved in draft, name

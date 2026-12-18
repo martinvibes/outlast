@@ -22,4 +22,4 @@ Results of the offline runs: [docs/results/long-brief-offline.md](../../docs/res
 | [profiles.py](profiles.py) | One isolated OpenMinion home per provider: the stand-in under two presets, Groq, Portal `oss-20b`, Portal `gemma4` |
 | [run.py](run.py) | The measurement: modes, failure injection, the relay, the report |
 | [competent.py](competent.py) | The stand-in model's replies for this job |
-| [topics.py](topics.py) | The 40 briefing topics |
+| [topics.py](topics.py) | The 20 briefing topics, used in turn |

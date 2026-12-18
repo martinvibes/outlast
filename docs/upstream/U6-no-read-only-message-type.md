@@ -117,7 +117,7 @@ A smaller change that fixes the growth but not the key requirement: a retention 
 
 ## Our notes (not part of the issue)
 
-- Tracked by: nothing yet. There is no canary for this in `tests/canaries/`. If we file it, add one first; the repro's first four output lines are the assertion.
+- Tracked by: `test_u6_a_read_needs_a_key_and_a_key_used_again_returns_the_old_answer` and `test_u6_every_read_leaves_a_stored_row_that_nothing_removes` in `tests/canaries/test_a2a_reads.py`, which run the repro and read what it prints.
 - Repro file: `docs/upstream/repro/u6_reads_leave_rows.py`. Run from the project root with `uv run python docs/upstream/repro/u6_reads_leave_rows.py`. The script above is that file, byte for byte.
 - The size table comes from a scratch script, not from the repro file. Its output:
 

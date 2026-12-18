@@ -41,6 +41,7 @@ from outlast.outbox import (
     OutboxRow,
 )
 from outlast.protocol import CANCEL, STATUS, SUBMIT, Client, Unreachable, WatchFailed
+from outlast.redact import scrub
 from outlast.testing import crash
 
 log = logging.getLogger("outlast.deliverer")
@@ -148,7 +149,7 @@ class Deliverer:
             try:
                 self._handle(row)
             except Unreachable as exc:
-                self._no_answer(row, f"unreachable: {exc}"[:200])
+                self._no_answer(row, scrub(f"unreachable: {exc}")[:200])
                 break
             except Exception as exc:
                 log.exception("row %s: unexpected failure", row.job_key)

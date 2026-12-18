@@ -89,17 +89,22 @@ def _kind(step_name: str) -> str:
     return "section" if step_name.startswith("section_") else step_name
 
 
-def agent_for(step_name: str, *, session_id: str, fallback: bool = False) -> Callable[[], Agent]:
+def agent_for(step_name: str, *, session_id: str, fallback: bool = False) -> Callable[..., Agent]:
     """A factory for the agent that runs `step_name`.
 
     `fallback=True` gives the same agent without an output type: its reply comes back as
     text and `read_plan` or `read_check` reads it.
+
+    Inside a job, Outlast builds the OpenMinion runtime and passes it in as `runtime`. The
+    plain script calls the factory with nothing, and the agent builds its own at its first run.
     """
     kind = _kind(step_name)
     output_type = None if fallback else _OUTPUT_TYPES[kind]
 
-    def make() -> Agent:
-        return Agent(instructions=_INSTRUCTIONS[kind], output_type=output_type, session_id=session_id)
+    def make(runtime: Any = None) -> Agent:
+        return Agent(
+            instructions=_INSTRUCTIONS[kind], output_type=output_type, session_id=session_id, runtime=runtime
+        )
 
     return make
 

@@ -1,7 +1,8 @@
 """Real OpenMinion agents started from several threads at once (offline stub).
 
-Without Outlast's start lock this is what kills the Farmhand office now and then: see
-docs/upstream/U8-concurrent-agent-start.md and the canary in tests/canaries.
+Without Outlast building their runtimes one at a time this is what kills the Farmhand
+office now and then: see docs/upstream/U8-concurrent-agent-start.md and the canary in
+tests/canaries. The runtimes are built through OpenMinion's public APIRuntime.
 """
 
 from __future__ import annotations
@@ -29,7 +30,11 @@ def test_turns_started_from_three_threads_at_once_all_answer(stub):
         for _ in range(TURNS_EACH):
             try:
                 run_turn(
-                    Ctx(), lambda: Agent(instructions="Be brief.", session_id=f"start-{time.time_ns()}"), "say hi"
+                    Ctx(),
+                    lambda runtime: Agent(
+                        instructions="Be brief.", session_id=f"start-{time.time_ns()}", runtime=runtime
+                    ),
+                    "say hi",
                 )
                 outcome = "ok"
             except Exception as exc:  # noqa: BLE001 - every kind of failure is counted
