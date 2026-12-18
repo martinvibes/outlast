@@ -14,11 +14,15 @@ from outlast.clock import Clock
 TOKEN = "chaos-benchmark-" + "t" * 24  # the benchmark never leaves 127.0.0.1
 WORKER = "chaos.office"
 POOL = 8  # Outlast's worker pool, set to A2A's own default of 8 job threads
+CALL_TIMEOUT = 600.0  # a model call is abandoned after this long, in every arm (clock seconds)
+OP_TIMEOUT = 0.3      # an A2A request is abandoned after this long, in every arm (real seconds)
+DEADLINE = 7200.0     # baselines: a job not finished after this long is tried again (clock seconds)
 
 
-# Who submits, and the agent name each one uses. "a2" is a second process of sender a that
-# has no record of what a sent (a replica, or a sender that lost its disk): its submissions
-# are the duplicates. "b" is a different sender: a key it reuses is a conflict.
+# Who submits, and the agent name each one uses. "a2" is a second outbox (or to-do list) of
+# sender a, with no record of what a sent: its submissions are the duplicates. It lives in
+# the same sender process as a and dies with it. "b" is a different sender: a key it reuses
+# is a conflict.
 SUBMITTERS = {"a": "chaos.field.a", "a2": "chaos.field.a", "b": "chaos.field.b"}
 
 
@@ -68,8 +72,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--t0", type=float, default=0.0, help="sender: clock time the run started")
     p.add_argument("--steps", type=int, default=3)
     p.add_argument("--stale", type=int, default=1, help="A2A stale-heartbeat limit, real seconds")
-    p.add_argument("--call-timeout", type=float, default=600.0, help="model call timeout, clock seconds")
-    p.add_argument("--op-timeout", type=float, default=0.3, help="A2A request timeout, real seconds")
-    p.add_argument("--deadline", type=float, default=7200.0, help="baselines: give a job this long, clock seconds")
+    p.add_argument("--call-timeout", type=float, default=CALL_TIMEOUT, help="model call timeout, clock seconds")
+    p.add_argument("--op-timeout", type=float, default=OP_TIMEOUT, help="A2A request timeout, real seconds")
+    p.add_argument("--deadline", type=float, default=DEADLINE, help="baselines: give a job this long, clock seconds")
     p.add_argument("--view", action="store_true", help="outlast sender: live view on")
     return p

@@ -266,3 +266,8 @@ def settings() -> dict:
 def ledger_times(directory: Path) -> list[tuple[str, float]]:
     """(business_key, clock time the row was written) per ledger row."""
     return [(r[0], r[1]) for r in _read(directory / "ledger.db", "SELECT business_key, written_at FROM chaos_ledger")]
+
+
+def sender_states(directory: Path) -> dict[str, int]:
+    """How the sender's to-do entries ended: state -> rows."""
+    return dict(_read(directory / "todo.db", "SELECT state, count(*) FROM todo GROUP BY state"))

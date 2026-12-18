@@ -105,8 +105,8 @@ def test_schedule_jobs_duplicates_and_conflicts():
 
 
 def test_a_duplicate_comes_from_the_same_sender_and_a_conflict_from_another():
-    """"a2" is a second process of sender a that has no record of what a sent (a replica, or
-    a sender that lost its disk). A key reused by a different sender is not a duplicate."""
+    """"a2" is a second outbox of sender a that has no record of what a sent. A key reused by
+    a different sender is not a duplicate."""
     from outlast.chaos.common import SUBMITTERS, sender_name
 
     assert sender_name("a") == sender_name("a2") == "chaos.field.a"

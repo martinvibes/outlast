@@ -31,33 +31,56 @@ COLUMNS = {
     "unacknowledged": "one ledger row, but the sender of that input was never told it is done",
 }
 
+NOT_IN_THIS_WORKLOAD = ("REJECTED", "CANCELLED", "MISSING")  # sender states nothing here should produce
+
 ASSUMPTIONS = (
     "Everything ran on one machine against a local stand-in for the model provider. No real model and no real "
     "network were involved, so this measures the plumbing around the model, not the model.",
+    "The workload is one kind of job: a fixed number of model calls, then one row written to a ledger. In the "
+    "Outlast arms the ledger is a table in the same SQLite file as the job store, which is the mode Outlast "
+    "promises exactly-once for. Effects on outside systems (a message, an HTTP call) are at-least-once in "
+    "Outlast and are not measured here. There are no cancels, no approvals, no workflow changes and no invalid "
+    "input, so the zeros below speak for this workload and these faults, not for those paths.",
     "The clock is sped up, the same for every process. Waits, backoffs, latencies and fault durations are in "
-    "simulated seconds. OpenMinion's A2A layer keeps real time, so its stale-heartbeat limit is set to the "
-    "smallest value it accepts (1 real second); the equivalent in simulated seconds is in the settings below and "
-    "is more lenient than its real default of 300 s.",
+    "simulated seconds. What the machine really does is not sped up: starting a process, a request over "
+    "loopback and a write to disk take the real time they take, and each real second counts as `clock_speed` "
+    "simulated seconds. A process that needs one real second to start is away for minutes of simulated time, "
+    "in every arm. So the times below are longer than they would be at real speed and are for comparing the "
+    "arms with each other, not for predicting real durations.",
+    "OpenMinion's A2A layer keeps real time and takes its stale-heartbeat limit in whole seconds, never less "
+    "than one. The stock arms are given 1 real second. At the default clock speed of 300 that is 300 simulated "
+    "seconds, the limit OpenMinion ships with; at another speed it is that many simulated seconds instead (see "
+    "`a2a_stale_heartbeat_clock_seconds` in the settings). The limit decides two things for a stock arm: how "
+    "long a job may run before a second process on the same A2A store fails it, and how long it takes to "
+    "learn that a job died with its worker.",
     "In `replay` mode the stand-in provider replays, hour by hour, the failure rate and latency of Cortensor "
     "Portal's public statistics for the 7 days to 2026-12-17 (137 hours that had traffic; latency drawn from a "
-    "lognormal through each hour's p50 and p95, capped at 900 s). The file does not say how long a failed request "
+    "lognormal through each hour's p50 and p95, capped at 900 s). When a run goes on past the last hour, in the "
+    "settle phase, the week starts again from its first hour. The file does not say how long a failed request "
     "took, so a failure takes as long as a success. In `fixed:<rate>` mode every request fails with that "
     "probability.",
+    "A model call is abandoned after the call timeout in the settings, in every arm. The stand-in's latency "
+    "reaches 900 s, so with the default of 600 s the slowest requests count as failures for everyone. An A2A "
+    "request is likewise abandoned after the request timeout in the settings.",
     "Every arm of a seed meets the same schedule (same jobs, same faults, same times; see the digest). Kills and "
-    "freezes land at real moments, so the baselines' counts move a little from run to run. Outlast's three "
-    "zeros must not.",
+    "freezes land at real moments, so the stock arms' counts move a little from run to run. Outlast's zeros "
+    "must not.",
     "Faults: the worker is killed, the sender is killed, the worker is frozen (a closed laptop), the link is cut "
     "(dropped, stalled, or replies lost), and OpenMinion's own read-only `a2actl agents list` is run against the "
     "worker's A2A store. After the fault phase comes a settle phase with no faults; whatever is unfinished at its "
     "end is `stuck`.",
-    "A duplicate is the same sender submitting the same key and input again from a second process that has no "
-    "record of the first. A conflict is another sender reusing the key with other input. The same key and input "
-    "from a different sender is not in the benchmark: Outlast answers that CONFLICT, because a key belongs to "
-    "its sender.",
+    "A duplicate is the same sender submitting the same key and input again, one extra submission, from a "
+    "second outbox that has no record of the first (it lives in the same sender process and dies with it). A "
+    "conflict is another sender reusing the key with other input, also one extra submission. The same key and "
+    "input from a different sender is not in the benchmark. Outlast would answer that CONFLICT, because a key "
+    "belongs to its sender; this is the one case where its stricter rule costs something, since that second "
+    "sender is told of a conflict although its input is what was recorded.",
     "The stock-A2A arms are our reading of how one would use A2A jobs; its docs give no retry rule. Where a choice "
     "had to be made they got the benefit of it: a crash-safe to-do list on the sender, an unreachable worker "
     "never counted as a failed try, the same poll backoff as Outlast, and model calls retried inside a job as "
-    "often as OpenMinion retries them by default.",
+    "often as OpenMinion retries them by default. One choice cuts both ways: a job still unfinished at the "
+    "deadline in the settings is tried again, which rescues `baseline2` from jobs that will never finish, but "
+    "in `baseline1` each such expiry uses up one of its five retries.",
 )
 
 
@@ -84,6 +107,11 @@ def violations(report: dict) -> list[str]:
             if count and (name in NEVER or name in NOT_AFTER_SETTLING):
                 suffix = "" if settled or name in NEVER else " (did not settle)"
                 out.append(f"{run['arm']}, seed {run['seed']}: {count} {name}{suffix}")
+        for state in NOT_IN_THIS_WORKLOAD:
+            count = (run.get("sender_states") or {}).get(state, 0)
+            if count:
+                out.append(f"{run['arm']}, seed {run['seed']}: {count} sender row{'s' if count != 1 else ''} "
+                           f"ended {state}")
     return out
 
 
@@ -143,6 +171,49 @@ def _times(found: dict | None, names: tuple[str, ...]) -> list[str | None]:
     return [None if found is None else f"{found[name]:.0f}" for name in names]
 
 
+def _versus(ours: float, theirs: float, less: str, more: str) -> str:
+    if not theirs or ours == theirs:
+        return "the same"
+    share = abs(ours - theirs) / theirs * 100
+    return f"{share:.0f}% {less if ours < theirs else more}"
+
+
+def _reading(arms: dict[str, dict]) -> list[str]:
+    """What the stock arms did, in sentences computed from the table. Nothing is said that the
+    numbers do not show."""
+    ours = arms.get("outlast") or arms.get("outlast_view")
+    ours_clean = bool(ours) and ours["business_keys"] > 0 and ours["counts"]["completed"] == ours["business_keys"]
+    lines = []
+    for arm, total in arms.items():
+        if arm in OUTLAST_ARMS:
+            continue
+        keys, counts = total["business_keys"], total["counts"]
+        if not keys:
+            continue
+        if counts["completed"] < keys:
+            rest = ", ".join(f"{counts[name]} {name}" for name in CLASSES if name != "completed" and counts[name])
+            lines.append(f"- `{arm}` completed {counts['completed']} of {keys} business keys "
+                         f"({counts['completed'] / keys * 100:.1f}%). The rest: {rest}.")
+            continue
+        line = f"- `{arm}` recorded every one of its {keys} business keys exactly once"
+        line += ", as Outlast did." if ours_clean else "."
+        if arm == "baseline2":
+            line += (" It gets there by hand: a crash-safe to-do list on the sender, a new sender-scoped key for "
+                     "every try, a deadline, and a duplicate check inside its ledger transaction.")
+            if ours_clean:
+                requests = _versus(ours["model_requests"], total["model_requests"], "fewer", "more")
+                line += (f" Against it, Outlast made {requests} model requests ({ours['model_requests']} against "
+                         f"{total['model_requests']})")
+                mine, theirs = ours["time_to_record"], total["time_to_record"]
+                if mine and theirs:
+                    waited = _versus(mine["p95"], theirs["p95"], "shorter", "longer")
+                    line += (f" and its 95th-percentile time to record was {waited} ({mine['p95']:.0f} s against "
+                             f"{theirs['p95']:.0f} s)")
+                line += "."
+        lines.append(line)
+    return lines
+
+
 def render_markdown(report: dict) -> str:
     options, arms, runs = report["options"], report["arms"], report["runs"]
     lines = [
@@ -165,10 +236,17 @@ def render_markdown(report: dict) -> str:
         lines += ["**Outlast broke its guarantee in this run:** " + "; ".join(report["violations"]), ""]
     else:
         ours = [arms[a] for a in OUTLAST_ARMS if a in arms]
-        if ours:
+        runs_of_ours = sum(a["runs"] for a in ours)
+        if len(ours) == 2:
             lines += [
-                f"Outlast: 0 lost, 0 duplicated, 0 wrong in {sum(a['business_keys'] for a in ours)} business keys "
-                f"over {sum(a['runs'] for a in ours)} runs.",
+                f"Outlast: 0 lost, 0 duplicated, 0 wrong. The same {max(a['business_keys'] for a in ours)} business "
+                f"keys were run with the live view off and with it on ({runs_of_ours} runs).",
+                "",
+            ]
+        elif ours:
+            lines += [
+                f"Outlast: 0 lost, 0 duplicated, 0 wrong in {ours[0]['business_keys']} business keys "
+                f"({runs_of_ours} runs).",
                 "",
             ]
     if report["errors"]:
@@ -191,6 +269,10 @@ def render_markdown(report: dict) -> str:
     lines += ["", "Time to record is simulated seconds from the moment a job was due to be submitted to the moment its "
               "ledger row was written, over completed keys only. Model requests count every request the stand-in "
               "provider received, failed ones included."]
+
+    reading = _reading(arms)
+    if reading:
+        lines += ["", "## Reading it", "", *reading]
 
     lines += [
         "",

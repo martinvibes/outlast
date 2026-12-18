@@ -104,7 +104,7 @@ def test_the_page_says_what_it_is_and_shows_every_arm_and_seed():
     assert page.startswith("# Outlast chaos benchmark: simulation, offline stub provider")
     assert "| Stock A2A jobs, same-key retry (`baseline1`) | 200 | 170 | 6 | 0 | 4 | 0 | 20 | 0 | 600 | 3.53 | – | – | – |" in page
     assert "| Outlast, live view off (`outlast`) | 200 | 200 | 0 | 0 | 0 | 0 | 0 | 0 |" in page
-    assert "Outlast: 0 lost, 0 duplicated, 0 wrong in 200 business keys over 2 runs." in page
+    assert "Outlast: 0 lost, 0 duplicated, 0 wrong in 200 business keys (2 runs)." in page
     assert "| 2 | `baseline1` | 100 | 80 | 0 | 0 | 0 | 0 | 20 | 0 | 300 | – | – |" in page
     assert "digest-of-seed-2" in page and "0.1.27" in page
     assert "no real model" in page and "## Assumptions" in page
@@ -125,3 +125,58 @@ def test_a_control_run_and_repeated_runs_are_named_on_the_page():
     assert "**Control run: no faults.**" in page and "--no-faults" in page
     assert "outlast, seed 1 was run again (1 attempt set aside: the machine's clock moved +2424.0 s" in page
     assert "--no-faults" not in render_markdown(report_of(result("outlast", 1, completed=10)))
+
+
+def test_the_same_keys_run_in_both_outlast_modes_are_not_counted_twice():
+    page = render_markdown(report_of(result("outlast", 1, completed=100), result("outlast_view", 1, completed=100)))
+    assert ("Outlast: 0 lost, 0 duplicated, 0 wrong. The same 100 business keys were run with the live view off "
+            "and with it on (2 runs).") in page
+    assert "200 business keys" not in page
+
+
+def test_the_page_says_plainly_when_the_hand_built_stock_arm_matched_outlast():
+    page = render_markdown(report_of(
+        result("baseline1", 1, requests=500, completed=60, failed=38, wrong=2),
+        result("baseline2", 1, requests=1000, took=(100.0, 400.0), completed=100),
+        result("outlast", 1, requests=800, took=(90.0, 300.0), completed=100),
+    ))
+    assert "- `baseline1` completed 60 of 100 business keys (60.0%)." in page
+    assert "- `baseline2` recorded every one of its 100 business keys exactly once, as Outlast did." in page
+    assert "Outlast made 20% fewer model requests (800 against 1000)" in page
+    assert "95th-percentile time to record was 25% shorter (300 s against 400 s)" in page
+
+
+def test_the_page_does_not_claim_parity_or_savings_that_were_not_measured():
+    page = render_markdown(report_of(
+        result("baseline2", 1, requests=700, took=(100.0, 200.0), completed=99, duplicated=1),
+        result("outlast", 1, requests=800, took=(90.0, 300.0), completed=100),
+    ))
+    assert "- `baseline2` completed 99 of 100 business keys (99.0%)." in page
+    assert "as Outlast did" not in page and "fewer model requests" not in page
+
+
+def test_an_outlast_sender_row_that_ended_rejected_cancelled_or_missing_is_a_violation():
+    """Nothing in the workload is invalid or cancelled, so such a row is a bug even though the
+    oracle files it under `failed`."""
+    run = result("outlast", 1, completed=9, failed=1)
+    run["sender_states"] = {"DONE": 10, "REJECTED": 1, "CONFLICT": 1}
+    assert report_of(run)["violations"] == ["outlast, seed 1: 1 sender row ended REJECTED"]
+    stock = result("baseline1", 1, completed=9, failed=1)
+    stock["sender_states"] = {"done": 9, "gave_up": 1}
+    assert report_of(stock)["violations"] == []
+
+
+def test_the_assumptions_say_what_was_not_measured():
+    text = " ".join(report_of(result("outlast", 1, completed=1))["assumptions"])
+    for phrase in ("same SQLite file", "at-least-once", "no cancels", "second outbox", "one extra submission",
+                   "starts again from its first hour", "uses up one of its five retries", "abandoned after"):
+        assert phrase in text, phrase
+
+
+def test_the_assumptions_say_what_the_fast_clock_does_to_the_times():
+    """Real work (a process starting, a write to disk) is not sped up, so the clock speed
+    multiplies it. A reader comparing the times with real life has to be told."""
+    text = " ".join(report_of(result("outlast", 1, completed=1))["assumptions"])
+    for phrase in ("is not sped up", "for comparing the arms", "the limit OpenMinion ships with"):
+        assert phrase in text, phrase
+    assert "more lenient" not in text  # true only at a speed above 300; the settings give the number

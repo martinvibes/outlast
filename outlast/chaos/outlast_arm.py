@@ -95,3 +95,12 @@ def ledger_rows(directory: Path) -> list[tuple[str, str]]:
 def ledger_times(directory: Path) -> list[tuple[str, float]]:
     """(business_key, clock time the row was written) per ledger row."""
     return [(r[0], r[1]) for r in _read(directory / "jobs.db", "SELECT business_key, written_at FROM chaos_ledger")]
+
+
+def sender_states(directory: Path) -> dict[str, int]:
+    """How the senders' own records ended, over every outbox: state -> rows."""
+    counts: dict[str, int] = {}
+    for submitter in SUBMITTERS:
+        for state, rows in _read(directory / f"outbox-{submitter}.db", "SELECT state, count(*) FROM outbox GROUP BY state"):
+            counts[state] = counts.get(state, 0) + rows
+    return counts

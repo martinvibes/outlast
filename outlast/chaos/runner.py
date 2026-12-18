@@ -6,9 +6,10 @@ processes are stopped and the oracle classifies every business key from the ledg
 from what the sender believes.
 
 Everything runs on this machine against a simulated provider, on a clock sped up `speed`
-times. OpenMinion's A2A layer keeps real time, so its stale-heartbeat limit is set to the
-smallest value it accepts, 1 real second, which is `speed` simulated seconds: with the
-default speed that is 600 s, more lenient than its real default of 300 s.
+times. OpenMinion's A2A layer keeps real time and takes its stale-heartbeat limit in whole
+seconds, never less than one. It is given 1 real second, which is `speed` simulated seconds:
+at the default speed of 300 that is 300 s, the limit OpenMinion ships with. What the machine
+really does (starting a process, writing to disk) is not sped up, so it counts `speed`-fold.
 
 The simulated clock is the machine's clock, sped up. If the machine sleeps during a run the
 clock leaps, every remaining fault fires at once and the settle time is gone, so the run
@@ -27,7 +28,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 from outlast.chaos import baseline, outlast_arm, workload
-from outlast.chaos.common import POOL
+from outlast.chaos.common import CALL_TIMEOUT, DEADLINE, OP_TIMEOUT, POOL
 from outlast.chaos.faults import Schedule, build_schedule
 from outlast.chaos.flaky_provider import FlakyProvider
 from outlast.chaos.oracle import Oracle, merge_beliefs, summarize
@@ -181,7 +182,7 @@ def timeline(schedule: Schedule) -> list[tuple[float, str, str]]:
     return sorted(out, key=lambda item: item[0])
 
 
-def run_arm(arm: str, schedule: Schedule, out_dir: Path, *, speed: float = 600.0, steps: int = 3,
+def run_arm(arm: str, schedule: Schedule, out_dir: Path, *, speed: float = 300.0, steps: int = 3,
             provider: str = "replay", settle: float = 86_400.0, stale: int = 1, stats: Path = STATS) -> dict:
     began = time.monotonic()
     clock = Clock(speed)
@@ -247,10 +248,13 @@ def run_arm(arm: str, schedule: Schedule, out_dir: Path, *, speed: float = 600.0
         "settings": {
             "clock_speed": speed, "model_calls_per_job": steps, "a2a_stale_heartbeat_real_seconds": stale,
             "a2a_stale_heartbeat_clock_seconds": stale * speed, "outlast_worker_pool": POOL,
+            "model_call_timeout_clock_seconds": CALL_TIMEOUT, "a2a_request_timeout_real_seconds": OP_TIMEOUT,
+            "baseline_job_deadline_clock_seconds": DEADLINE,
             "live_view": ARMS[arm][1], "openminion": version("openminion"), "python": sys.version.split()[0],
             **baseline.settings(),
         },
         "not_completed": {key: kind for key, kind in sorted(classified.items()) if kind != "completed"},
+        "sender_states": module.sender_states(directory),
         "seconds_to_record": took,
     }
     (directory / "result.json").write_text(json.dumps(result, indent=2))

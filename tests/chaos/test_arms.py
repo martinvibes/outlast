@@ -6,7 +6,9 @@ from __future__ import annotations
 import pytest
 
 from outlast.chaos.faults import FaultRates, Schedule, build_schedule
+from outlast.chaos.flaky_provider import FlakyProvider
 from outlast.chaos.runner import ARMS, run_arm
+from outlast.clock import Clock
 
 pytestmark = pytest.mark.slow
 
@@ -22,6 +24,12 @@ def run(arm: str, schedule: Schedule, tmp_path, steps: int = 2) -> dict:
     return run_arm(arm, schedule, tmp_path, speed=60.0, steps=steps, provider="fixed:0.0", settle=3600.0)
 
 
+def model_seconds(seed: int, requests: int) -> float:
+    """What the stand-in provider makes its first `requests` calls last, in all."""
+    with FlakyProvider(seed=seed, clock=Clock(60.0), fail_rate=0.0) as provider:
+        return sum(provider.decide(n, 0)[1] for n in range(requests))
+
+
 @pytest.mark.parametrize("arm", list(ARMS))
 def test_each_arm_completes_ten_jobs_and_two_duplicates_without_faults(tmp_path, arm):
     result = run(arm, calm(1, 10, duplicates=0.2), tmp_path)
@@ -29,8 +37,13 @@ def test_each_arm_completes_ten_jobs_and_two_duplicates_without_faults(tmp_path,
     assert result["submissions"] == {"normal": 10, "duplicate": 2}
     assert result["counts"]["completed"] == 10, result
     assert result["provider"]["failures"] == 0 and result["provider"]["requests"] == 20  # 2 calls per job, once
+    states = result["sender_states"]  # how the senders' own records ended: 10 jobs and 2 duplicates
+    assert sum(states.values()) == 12 and {name.upper() for name in states} == {"DONE"}
     took = result["seconds_to_record"]  # simulated seconds from the scheduled submission to the ledger row
-    assert len(took) == 10 and took == sorted(took) and 4.0 <= took[0] and took[-1] < 600.0  # 2 calls of 2-10 s
+    assert len(took) == 10 and took == sorted(took) and took[-1] < 600.0
+    # A row is written after its job's two model calls, and the 20 calls' durations are fixed
+    # by the seed, so together the ten times cannot be shorter than the calls themselves.
+    assert sum(took) >= model_seconds(seed=1, requests=20) - 0.5  # ten times, each rounded to 0.1 s
 
 
 @pytest.mark.parametrize(("arm", "wrong"), [("baseline1", 2), ("baseline2", 0), ("outlast", 0)])
@@ -54,4 +67,7 @@ def test_baseline_settings_recorded(tmp_path):
     assert "RetryConfig" in settings["inner_attempts_source"]
     assert settings["a2a_job_threads"] == settings["outlast_worker_pool"] == 8
     assert settings["openminion"] == "0.1.27" and settings["baseline1_retries"] == 5
+    assert settings["model_call_timeout_clock_seconds"] == 600.0
+    assert settings["a2a_request_timeout_real_seconds"] == 0.3
+    assert settings["baseline_job_deadline_clock_seconds"] == 7200.0
     assert result["schedule_digest"] == calm(2, 2).digest()

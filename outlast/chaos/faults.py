@@ -11,8 +11,8 @@ Faults:
     bystander       run OpenMinion's read-only `a2actl agents list` on the worker's A2A store
 
 Jobs: `normal` jobs come from submitter "a". A `duplicate` is the same key and input sent
-again later by "a2", a second process of the same sender that has no record of the first
-submission. A `conflicting` job is the same key with other input from another sender, "b".
+again later, once, by "a2": a second outbox of the same sender that has no record of the
+first submission. A `conflicting` job is the same key with other input from another sender, "b".
 """
 
 from __future__ import annotations

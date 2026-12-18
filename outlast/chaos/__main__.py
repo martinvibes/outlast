@@ -1,7 +1,7 @@
 """The benchmark's command line.
 
     python -m outlast.chaos --jobs 1000 --seeds 1,2,3 --steps 3 --provider replay \\
-        --clock-speed 600 --out runs/chaos/<run-id>
+        --clock-speed 300 --out runs/chaos/<run-id>
 
 Runs every arm against the schedule of every seed, each in a process of its own, and writes
 <out>/report.json, <out>/report.md and <out>/seed-<n>/<arm>/result.json.
@@ -49,7 +49,9 @@ def parse(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--seeds", type=_numbers, default=[1, 2, 3], help="comma-separated, e.g. 1,2,3")
     p.add_argument("--steps", type=int, default=3, help="model calls per job")
     p.add_argument("--provider", default="replay", help="replay, or fixed:<failure rate>")
-    p.add_argument("--clock-speed", type=float, default=600.0, help="simulated seconds per real second")
+    p.add_argument("--clock-speed", type=float, default=300.0,
+                   help="simulated seconds per real second (default 300: OpenMinion's stale-job limit of one "
+                        "real second then equals the 300 s it ships with)")
     p.add_argument("--hours", type=float, default=137.0,
                    help="simulated hours of jobs and faults (default: every hour with traffic in the replayed week)")
     p.add_argument("--settle-hours", type=float, default=24.0, help="simulated hours allowed afterwards, no faults")

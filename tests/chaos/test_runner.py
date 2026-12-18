@@ -3,12 +3,14 @@ never lands on top of an older one, and a control run has no faults."""
 
 from __future__ import annotations
 
+import inspect
 import json
 
 import pytest
+from openminion.modules.a2a.runtime import A2ARuntime
 
 from outlast.chaos import runner
-from outlast.chaos.__main__ import main
+from outlast.chaos.__main__ import main, parse
 from outlast.chaos.faults import build_schedule
 from outlast.chaos.runner import ClockWatch, HostClockJumped, run_arm, run_one
 
@@ -92,3 +94,15 @@ def test_the_command_line_refuses_a_folder_that_is_not_empty(tmp_path, capsys):
     assert main(["--jobs", "1", "--seeds", "1", "--out", str(tmp_path)]) == 2
     assert "is not empty" in capsys.readouterr().err
     assert (tmp_path / "report.md").read_text() == "an earlier report"
+
+
+def test_at_the_default_speed_the_stock_stale_limit_is_the_one_openminion_ships_with():
+    """OpenMinion's A2A layer keeps real time and takes its stale-heartbeat limit in whole
+    seconds, never less than one. The benchmark gives it one real second, so the clock speed
+    decides what that is in simulated time. By default it must come to OpenMinion's own
+    default, or the stock arms are judged under a limit nobody runs them with."""
+    shipped = inspect.signature(A2ARuntime.__init__).parameters["recovery_stale_heartbeat_sec"].default
+    one_real_second = inspect.signature(run_arm).parameters["stale"].default
+    assert one_real_second == 1
+    assert parse([]).clock_speed * one_real_second == shipped
+    assert inspect.signature(run_arm).parameters["speed"].default * one_real_second == shipped

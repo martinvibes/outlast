@@ -10,7 +10,7 @@ canaries:        ## do the upstream bugs still reproduce on the pinned OpenMinio
 	uv run pytest -m canary
 
 chaos:           ## the benchmark: 1,000 jobs x 3 seeds x 4 arms over a replayed week, on a simulated clock (offline, about 50 min)
-	uv run python -m outlast.chaos --jobs 1000 --seeds 1,2,3 --steps 3 --provider replay --clock-speed 600 --parallel 4
+	uv run python -m outlast.chaos --jobs 1000 --seeds 1,2,3 --steps 3 --provider replay --clock-speed 300 --parallel 4
 
 chaos-smoke:     ## the same, small: 40 jobs, one seed (offline, about a minute)
 	uv run python -m outlast.chaos --jobs 40 --seeds 1 --hours 2 --settle-hours 2 --provider fixed:0.5 --parallel 4
