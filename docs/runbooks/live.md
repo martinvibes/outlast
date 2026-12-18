@@ -62,6 +62,14 @@ uv run python -m examples.farmhand office --dir runs/office --provider portal --
 
 `--provider` builds an OpenMinion home for that provider under `runs/office/home`. The office listens on 127.0.0.1 only and refuses to start without a token. A sender reaches it with `outlast.a2a_adapter.A2AClient` and an `outlast.outbox.Outbox`, as [examples/farmhand/demo.py](../../examples/farmhand/demo.py) does. The Telegram bots and the two-machine deployment of the design (sections 8.2, 8.4 and M6 to M8) are not built: see [STATUS.md](../../STATUS.md).
 
+## Disk
+
+OpenMinion 0.1.27 leaves two database snapshots in its home at every agent's first run (139 KB together, upstream issue #1125) and its `telemetry.db` grows with every turn. Here a home grew by about 380 KB per agent turn: over 1 GB after 2,847 turns. Outlast does not delete OpenMinion's files. To remove snapshots older than a week from a home:
+
+```bash
+find runs/office/home/.openminion -path '*.bak/*.sqlite' -mtime +7 -delete
+```
+
 ## What to check before quoting a number
 
 - The report's first lines say which provider, model, preset and settings produced it. Quote them with the number.

@@ -109,7 +109,8 @@ class Demo:
     def start_office(self) -> None:
         self.office = procs.spawn(
             [
-                sys.executable, "-m", "examples.farmhand", "office", "--dir", str(self.out),
+                # faulthandler: if native code in the office crashes, its last words are a traceback
+                sys.executable, "-X", "faulthandler", "-m", "examples.farmhand", "office", "--dir", str(self.out),
                 "--port", str(self.port), "--retry-base", "0.3", "--retry-cap", "2", "--turn-timeout", "30",
             ],
             env={**self.env, "OUTLAST_A2A_TOKEN": self.token},
@@ -178,8 +179,14 @@ class Demo:
         can tell a slow machine from a broken service."""
         lines = []
         if self.office is not None:
-            lines.append(f"office process {self.office.pid}: {'running' if self.office.alive() else 'not running'}")
-            said = self.office.output().splitlines()[-40:]
+            code = self.office.exit_code
+            ended = "" if code is None else f" (ended by signal {-code})" if code < 0 else f" (exit code {code})"
+            lines.append(
+                f"office process {self.office.pid}: {'running' if self.office.alive() else 'not running' + ended}"
+            )
+            said = self.office.output().splitlines()
+            fatal = next((n for n, line in enumerate(said) if "Fatal Python error" in line), None)
+            said = said[-40:] if fatal is None else said[fatal:fatal + 40]
             lines += [f"  office said: {line}" for line in said] or ["  office said nothing"]
         lines.append(f"stand-in model: {self.requests['sent']} requests, {self.requests['failed']} failed on purpose")
         lines.append("reports the field service holds:")

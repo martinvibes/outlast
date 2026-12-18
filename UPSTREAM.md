@@ -13,14 +13,15 @@ All drafts were reproduced on openminion 0.1.27 (PyPI wheel, Python 3.12.16, mac
 | U5 | a2a: jobs accepted by `job_start` but still queued when the process dies are never run after a restart (the envelope is not persisted) | enhancement | `U5-queued-jobs-lost-on-restart.md` | `u5_queued_jobs_lost.py` | `test_b3_queued_jobs_lost_on_kill` | drafted, not filed |
 | U6 | a2a: no read-only message type; reading state from another agent needs a `call` with a fresh idempotency key, and each read leaves a stored row | enhancement | `U6-no-read-only-message-type.md` | `u6_reads_leave_rows.py` | none yet | drafted, not filed |
 | U7 | `Agent(output_type=Model)` sends no schema to the model. Duplicate of upstream #853; drafted as a comment there, not a new issue | question (comment) | `U7-output-type-schema-not-sent.md` | `u7_output_type_schema_not_sent.py` | `test_output_type_schema_is_never_sent_to_the_model` | drafted, not filed |
+| U8 | storage: agents whose first run overlaps in one process fail with `Alembic upgrade failed`, a module's database can get another module's migration, and the process can be killed by SIGBUS. Related to upstream #1125 (a snapshot at every first run), which does not cover it | bug | `U8-concurrent-agent-start.md` | `u8_concurrent_agent_start.py` | `test_u8_agents_first_running_at_the_same_moment_break_each_other`, `test_u8_every_agents_first_run_leaves_two_database_snapshots` | drafted |
 | #777 | Evidence for existing issue #777: model requests per plain-answer turn, counted on the wire | enhancement (comment) | `issue-777-evidence.md` | `issue777_requests_per_turn.py` | `test_requests_per_turn_depend_on_how_the_model_replies` | drafted, not filed |
 
-Canaries for U1 to U5 are in `tests/canaries/test_a2a_jobs.py`. Canaries for U7 and #777 are in `tests/integration/test_stub_agent.py`.
+Canaries for U1 to U5 are in `tests/canaries/test_a2a_jobs.py`. Canaries for U7 and #777 are in `tests/integration/test_stub_agent.py`. The canary for U8 is in `tests/canaries/test_agent_start.py`.
 
 ## Before filing
 
-- Upstream duplicates, searched 2026-12-18: none for U1 to U6. U7 is already reported as #853.
-- Suggested order: U1 and U2 first, then U3 (it links to U2), then U4. U5 and U6 are design changes and wait for the answer to U4.
+- Upstream duplicates, searched 2026-12-18: none for U1 to U6. U7 is already reported as #853. For U8, #1125 (open) reports the snapshot taken at every agent's first run; nothing reports two agents starting together. For U8 the four source files involved are byte-identical on `dev` at `fb0095b2`.
+- Suggested order: U8 first (it can kill a process and leave a home unusable), then U1 and U2, then U3 (it links to U2), then U4. U5 and U6 are design changes and wait for the answer to U4.
 - The #777 numbers depend on how the stub model replies. Four requests for a one-line message and three for a two-word message happen only when the model ignores both the entry contract and the classifier schema. With conforming replies the counts are two and one. The draft explains this.
 - Each draft separates the text to post from our own notes with two horizontal rules. Post only what is between them.
 - Re-read the upstream thread before posting a comment on #853 or #777; both are active.

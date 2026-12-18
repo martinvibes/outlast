@@ -47,6 +47,11 @@ class Proc:
     def alive(self) -> bool:
         return self.popen.poll() is None
 
+    @property
+    def exit_code(self) -> int | None:
+        """None while it runs; negative when a signal ended it (-9 for SIGKILL)."""
+        return self.popen.poll()
+
     def _signal(self, sig: int) -> None:
         if self.alive():
             try:

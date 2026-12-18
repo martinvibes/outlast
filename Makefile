@@ -21,7 +21,7 @@ chaos-smoke:     ## the same, small: 40 jobs, one seed (offline, about a minute)
 brief-smoke:     ## a five-turn agent job three ways (plain script, restart loop, Outlast job), 3 briefs, 30% of requests failing (offline, about a minute)
 	uv run python -m examples.long_brief --provider stub-portal --runs 3 --fail flat:0.3 --budget 12
 
-brief-offline:   ## the same over 40 briefs against a replay of Cortensor's public Portal week (offline; duration in docs/results/long-brief-offline.md)
+brief-offline:   ## the same over 40 briefs against a replay of Cortensor's public Portal week (offline, about 40 min)
 	uv run python -m examples.long_brief --provider stub-portal --runs 40 --fail replay
 
 accuracy-offline: ## the reading-accuracy measurement against the stand-in reader: checks the harness, says nothing about a real model (offline, about 30 s)
