@@ -3,6 +3,11 @@
 One worker process per store, enforced by an exclusive lock on a file beside the store.
 Holding that lock proves no other worker is alive, so at start every job left RUNNING by
 another instance is requeued at once: nothing waits for a lease to time out.
+
+Every start() is a new instance and every claim has its own name, "<instance>:<claim>".
+A job thread writes only under the claim it was started with, so a thread that lost its
+job (the worker was stopped and started again, or an operator requeued the job) cannot
+commit over the thread that has it now.
 """
 
 from __future__ import annotations
@@ -50,6 +55,7 @@ class Worker:
         self.lease_seconds = lease_seconds
         self.grace_seconds = grace_seconds
         self.instance_id = uuid.uuid4().hex
+        self._internal_errors: dict[str, int] = {}
         self._rng = random.Random(seed)
         self._stopping = threading.Event()
         self._wake = threading.Event()
@@ -72,6 +78,8 @@ class Worker:
             ) from exc
         self._lock_file = handle
         self._stopping.clear()
+        # A step that outlived the last stop() still holds a claim of the old instance.
+        self.instance_id = uuid.uuid4().hex
         recovered = self.store.void_foreign_leases(self.instance_id)
         if recovered:
             log.info("requeued %d job(s) left running by a previous worker", len(recovered))
@@ -144,19 +152,22 @@ class Worker:
             active = set(self._active)
         if free <= 0:
             return
-        # Jobs this instance holds but no thread is running (a thread died on an internal
-        # error) are picked up again before anything new is claimed.
-        owned = [
-            j.job_key for j in self.store.list_jobs([RUNNING], limit=1000)
-            if j.lease_owner == self.instance_id and j.job_key not in active
+        # Jobs this instance holds but no thread is running (a thread died without handing
+        # its job back) are picked up again, under the same claim, before anything new.
+        mine = self.instance_id + ":"
+        picks = [
+            (j.job_key, j.lease_owner) for j in self.store.list_jobs([RUNNING], limit=1000)
+            if (j.lease_owner or "").startswith(mine) and j.job_key not in active
+        ][:free]
+        claim = f"{mine}{uuid.uuid4().hex[:12]}"
+        picks += [
+            (key, claim) for key in self.store.claim_due(
+                claim, free - len(picks), self.lease_seconds, self._far_future(), exclude=active
+            )
         ]
-        keys = owned[:free]
-        keys += self.store.claim_due(
-            self.instance_id, free - len(keys), self.lease_seconds, self._far_future()
-        )
-        for key in keys:
+        for key, owner in picks:
             thread = threading.Thread(
-                target=self._run_job, args=(key,), name=f"outlast-job-{key}", daemon=True
+                target=self._run_job, args=(key, owner), name=f"outlast-job-{key}", daemon=True
             )
             with self._active_lock:
                 self._active[key] = thread
@@ -174,43 +185,84 @@ class Worker:
 
     # ---- running a job -------------------------------------------------------------------
 
-    def _run_job(self, job_key: str) -> None:
+    def _run_job(self, job_key: str, me: str) -> None:
+        """Run a job's steps under the claim `me` until it ends, waits, or is no longer ours."""
         try:
             while True:
                 job = self.store.get(job_key)
-                if job is None or job.state != RUNNING or job.lease_owner != self.instance_id:
+                if job is None or job.state != RUNNING or job.lease_owner != me:
                     return
                 if self._stopping.is_set():
-                    self.store.release(job_key, self.instance_id)
+                    self.store.release(job_key, me)
                     return
                 flow = self.registry.get(job.method)
                 if flow is None:
                     self.store.mark_dead(job_key, {
                         "type": "UnknownMethod",
                         "message": f"no workflow registered for method '{job.method}'",
-                    })
+                    }, owner=me)
                     return
-                if not self._run_step(job, flow.steps[job.cursor], last=job.cursor == len(flow.steps) - 1):
+                changed = self._workflow_changed(job, flow.steps)
+                if changed:
+                    self.store.mark_dead(job_key, {"type": "WorkflowChanged", "message": changed}, owner=me)
                     return
-        except Exception:
+                if not self._run_step(job, flow.steps[job.cursor], me, last=job.cursor == len(flow.steps) - 1):
+                    return
+        except BaseException as exc:
             if self.store.closed:
                 return  # closed mid-job: the step is not committed and runs again after a restart
-            log.exception("job %s: internal error; it will be picked up again", job_key)
+            log.exception("job %s: internal error", job_key)
             try:
                 self.store.rollback()
             except Exception:
                 pass
+            self._internal_error(job_key, me, exc)
         finally:
             self._wake.set()
 
-    def _run_step(self, job: Job, spec: StepSpec, *, last: bool) -> bool:
+    def _workflow_changed(self, job: Job, steps: list[StepSpec] | tuple[StepSpec, ...]) -> str | None:
+        """Why this job cannot go on with the workflow now registered, or None. Steps added
+        after the ones a job has reached are fine; a step it has reached that is gone or
+        goes by another name is not: its stored outputs would feed the wrong step."""
+        how = "Register the workflow it started with and requeue it, or cancel it and submit it again."
+        if job.cursor >= len(steps):
+            return (f"the job is at step {job.cursor + 1} but workflow '{job.method}' now has "
+                    f"{len(steps)} step(s). {how}")
+        for row in self.store.steps(job.job_key):
+            now = steps[row.seq].name if row.seq < len(steps) else None
+            if now != row.name:
+                there = f"'{now}'" if now else "nothing"
+                return (f"step {row.seq + 1} was recorded as '{row.name}' but workflow "
+                        f"'{job.method}' now has {there} there. {how}")
+        return None
+
+    def _internal_error(self, job_key: str, me: str, exc: BaseException) -> None:
+        """An error that is the worker's, not a step's: try the job again after a backoff,
+        and rest it as dead once that has happened OTHER_FAILURE_LIMIT times in this process."""
+        with self._active_lock:
+            count = self._internal_errors[job_key] = self._internal_errors.get(job_key, 0) + 1
+        try:
+            if count >= OTHER_FAILURE_LIMIT:
+                with self._active_lock:
+                    self._internal_errors.pop(job_key, None)
+                self.store.mark_dead(job_key, {
+                    "type": "InternalError", "message": f"{type(exc).__name__}: {exc}"[:500],
+                }, owner=me)
+            else:
+                delay = self.backoff.delay(count, self._rng)
+                self.store.defer(job_key, me, self.store.clock.now() + delay, reason=type(exc).__name__)
+        except Exception:
+            if not self.store.closed:
+                log.exception("job %s: could not hand it back after an internal error", job_key)
+
+    def _run_step(self, job: Job, spec: StepSpec, me: str, *, last: bool) -> bool:
         """Run one attempt of one step. True means: carry on with the next step."""
-        store, me, seq = self.store, self.instance_id, job.cursor
+        store, seq = self.store, job.cursor
         before = store.step(job.job_key, seq)
         if before is not None and before.attempts >= spec.max_attempts:
             # The last allowed attempt was already used (by a worker that died mid-step).
             error = before.last_error or {"type": "Exhausted"}
-            return self._exhausted(job, seq, spec, error, last)
+            return self._exhausted(job, seq, spec, error, last, me)
         row = store.step_begin(job.job_key, me, seq, spec.name)
         if row is None:
             return False
@@ -232,20 +284,23 @@ class Worker:
             store.rollback()
             store.step_parked(job.job_key, me, seq, digest=park.digest, prompt=park.prompt)
             return False
-        except Exception as exc:
+        except BaseException as exc:  # a CancelledError or SystemExit from a step is a failed attempt too
             store.rollback()
-            return self._failed(job, seq, spec, row, exc, last)
+            return self._failed(job, seq, spec, row, exc, last, me)
 
     def _failed(
-        self, job: Job, seq: int, spec: StepSpec, row: StepRow, exc: Exception, last: bool
+        self, job: Job, seq: int, spec: StepSpec, row: StepRow, exc: BaseException, last: bool, me: str
     ) -> bool:
         kind = classify(exc)
         error = {"type": type(exc).__name__, "message": str(exc)[:500], "kind": kind}
-        store, me = self.store, self.instance_id
+        store = self.store
         if kind == "reject":
             reason = getattr(exc, "reason", str(exc))
             store.step_failed(job.job_key, me, seq, kind=kind,
                               error={"type": "Reject", "reason": reason}, to_state=REJECTED)
+            return False
+        if kind == "fatal":
+            store.step_failed(job.job_key, me, seq, kind=kind, error=error, to_state=DEAD)
             return False
         if kind == "other" and row.other_failures + 1 >= OTHER_FAILURE_LIMIT:
             store.step_failed(job.job_key, me, seq, kind=kind, error=error, to_state=DEAD)
@@ -253,7 +308,7 @@ class Worker:
         if row.attempts >= spec.max_attempts:
             if spec.on_exhausted == "skip":
                 store.step_note_failure(job.job_key, seq, kind=kind, error=error)
-                return self._exhausted(job, seq, spec, error, last)
+                return self._exhausted(job, seq, spec, error, last, me)
             store.step_failed(job.job_key, me, seq, kind=kind, error=error, to_state=DEAD)
             return False
         delay = (spec.backoff or self.backoff).delay(row.attempts, self._rng)
@@ -261,8 +316,8 @@ class Worker:
                           next_run_at=store.clock.now() + delay)
         return False
 
-    def _exhausted(self, job: Job, seq: int, spec: StepSpec, error: dict, last: bool) -> bool:
-        store, me = self.store, self.instance_id
+    def _exhausted(self, job: Job, seq: int, spec: StepSpec, error: dict, last: bool, me: str) -> bool:
+        store = self.store
         if spec.on_exhausted == "skip":
             with store.tx() as conn:
                 if not store.step_commit(conn, job.job_key, me, seq, {"skipped": True},
@@ -270,7 +325,7 @@ class Worker:
                     return False
             return not last
         if store.step(job.job_key, seq) is None:
-            store.mark_dead(job.job_key, error)
+            store.mark_dead(job.job_key, error, owner=me)
         else:
             store.step_failed(job.job_key, me, seq, kind="exhausted", error=error, to_state=DEAD)
         return False

@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from outlast.clock import Clock
-from outlast.errors import InvalidTransition, UnknownJob
+from outlast.errors import InvalidTransition, OutlastError, UnknownJob
 from outlast.hashing import canonical_json, input_sha256
 from outlast.sqlite_conns import ThreadConnections
 
@@ -47,6 +47,9 @@ _ALLOWED: dict[str | None, frozenset[str]] = {
     REJECTED: frozenset(),
     CANCELLED: frozenset(),
 }
+
+# 1: first layout. 2: an effect's receipt is keyed by (job_key, effect_key), not effect_key alone.
+SCHEMA_VERSION = 2
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -86,11 +89,12 @@ CREATE TABLE IF NOT EXISTS steps (
     PRIMARY KEY (job_key, seq)
 );
 CREATE TABLE IF NOT EXISTS effects (
-    effect_key   TEXT PRIMARY KEY,
+    effect_key   TEXT NOT NULL,
     job_key      TEXT NOT NULL,
     step         TEXT NOT NULL,
     receipt_json TEXT,
-    applied_at   REAL NOT NULL
+    applied_at   REAL NOT NULL,
+    PRIMARY KEY (job_key, effect_key)
 );
 CREATE TABLE IF NOT EXISTS approvals (
     approval_id TEXT PRIMARY KEY,
@@ -210,9 +214,7 @@ class JobStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._conns = ThreadConnections(self.path, "job store")
         self._cond = threading.Condition()
-        conn = self.connection()
-        conn.executescript(_SCHEMA)
-        conn.execute("PRAGMA user_version = 1")
+        self._prepare_schema(self.connection())
 
     # ---- connections and transactions ---------------------------------------------------
 
@@ -451,6 +453,41 @@ class JobStore:
             (*sets.values(), job_key),
         )
 
+    def _prepare_schema(self, conn: sqlite3.Connection) -> None:
+        """Create the tables, or bring an older store up to this layout, in one transaction."""
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if version > SCHEMA_VERSION:
+            self._conns.close()
+            raise OutlastError(
+                f"{self.path} was written by a newer Outlast (layout {version}; this one reads "
+                f"up to {SCHEMA_VERSION})"
+            )
+        if version == SCHEMA_VERSION:
+            return
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            version = conn.execute("PRAGMA user_version").fetchone()[0]  # another process may have got here first
+            has_effects = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'effects'"
+            ).fetchone()
+            old_effects = version == 1 and has_effects is not None
+            if old_effects:
+                conn.execute("ALTER TABLE effects RENAME TO effects_v1")
+            for statement in _SCHEMA.split(";"):
+                if statement.strip():
+                    conn.execute(statement)
+            if old_effects:
+                conn.execute(
+                    "INSERT INTO effects (effect_key, job_key, step, receipt_json, applied_at) "
+                    "SELECT effect_key, job_key, step, receipt_json, applied_at FROM effects_v1"
+                )
+                conn.execute("DROP TABLE effects_v1")
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+
     def _owned(self, conn: sqlite3.Connection, job_key: str, owner: str) -> sqlite3.Row | None:
         row = self._row(conn, job_key)
         if row is None or row["state"] != RUNNING or row["lease_owner"] != owner:
@@ -521,12 +558,15 @@ class JobStore:
         assert job is not None
         return job
 
-    def mark_dead(self, job_key: str, error: dict) -> Job:
+    def mark_dead(self, job_key: str, error: dict, owner: str | None = None) -> Job:
+        """Rest a job as dead. With `owner`, only if the job is still running under that
+        claim: a thread that lost the job changes nothing."""
         with self.tx() as conn:
             row = self._must_get(conn, job_key)
-            self._move(conn, row, DEAD, error_json=json.dumps(error), lease_owner=None,
-                       lease_until=None, next_run_at=None)
-            self._event(conn, "dead", job_key, error_type=str(error.get("type", ""))[:120])
+            if owner is None or self._owned(conn, job_key, owner) is not None:
+                self._move(conn, row, DEAD, error_json=json.dumps(error), lease_owner=None,
+                           lease_until=None, next_run_at=None)
+                self._event(conn, "dead", job_key, error_type=str(error.get("type", ""))[:120])
             job = self._job(self._row(conn, job_key))
         assert job is not None
         return job
@@ -581,9 +621,12 @@ class JobStore:
 
     # ---- effects -------------------------------------------------------------------------
 
-    def effect_receipt(self, effect_key: str) -> tuple[bool, Any]:
+    def effect_receipt(self, job_key: str, effect_key: str) -> tuple[bool, Any]:
+        """(found, receipt) for an effect of this job. A receipt belongs to the job that
+        applied it: two jobs may use the same effect key."""
         row = self.connection().execute(
-            "SELECT receipt_json FROM effects WHERE effect_key = ?", (effect_key,)
+            "SELECT receipt_json FROM effects WHERE job_key = ? AND effect_key = ?",
+            (job_key, effect_key),
         ).fetchone()
         return (False, None) if row is None else (True, _loads(row["receipt_json"]))
 
@@ -600,9 +643,15 @@ class JobStore:
     # ---- used by the worker --------------------------------------------------------------
 
     def claim_due(
-        self, owner: str, limit: int, lease_seconds: float, far_future: float | None = None
+        self, owner: str, limit: int, lease_seconds: float, far_future: float | None = None,
+        exclude: Iterable[str] = (),
     ) -> list[str]:
         """Take up to `limit` runnable jobs for `owner`.
+
+        `owner` names one claim. A worker passes "<instance id>:<claim id>", new for every
+        call, so a thread still holding an earlier claim of the same job is told apart from
+        the one that holds it now. `exclude` lists jobs the caller still has a thread on:
+        they wait until that thread has let go.
 
         A due time more than `far_future` seconds ahead cannot have been set by any backoff:
         the wall clock has moved backwards, so the job is treated as due.
@@ -611,14 +660,17 @@ class JobStore:
             return []
         now = self.clock.now()
         horizon = now + far_future if far_future is not None else float("inf")
+        busy = list(exclude)
+        skip = f"AND job_key NOT IN ({','.join('?' * len(busy))}) " if busy else ""
         with self.tx() as conn:
             rows = conn.execute(
                 "SELECT * FROM jobs WHERE "
                 "((state IN ('ACCEPTED','RETRY_WAIT') AND (next_run_at IS NULL OR next_run_at <= ? "
                 "  OR next_run_at > ?)) "
                 " OR (state = 'WAITING_APPROVAL' AND next_run_at IS NOT NULL)) "
+                f"{skip}"
                 "ORDER BY coalesce(next_run_at, 0), created_at, rowid LIMIT ?",
-                (now, horizon, limit),
+                (now, horizon, *busy, limit),
             ).fetchall()
             for row in rows:
                 self._move(conn, row, RUNNING, lease_owner=owner,
@@ -627,14 +679,19 @@ class JobStore:
         return [r["job_key"] for r in rows]
 
     def heartbeat(self, owner: str, lease_seconds: float) -> None:
+        """Note that the worker instance `owner` is alive. Nothing acts on `lease_until`:
+        a dead worker's jobs are recovered when the next one starts, not by a timeout. It
+        tells an operator when the worker was last seen."""
         with self.tx() as conn:
             conn.execute(
-                "UPDATE jobs SET lease_until = ? WHERE state = 'RUNNING' AND lease_owner = ?",
-                (self.clock.now() + lease_seconds, owner),
+                "UPDATE jobs SET lease_until = ? WHERE state = 'RUNNING' AND "
+                "(lease_owner = ? OR substr(lease_owner, 1, ?) = ?)",
+                (self.clock.now() + lease_seconds, owner, len(owner) + 1, owner + ":"),
             )
 
     def void_foreign_leases(self, owner: str) -> list[str]:
-        """Requeue every job left RUNNING by a worker other than `owner`.
+        """Requeue every job left RUNNING by a worker instance other than `owner` (claims
+        are named "<owner>:<claim id>").
 
         Called once at start, while holding the store's lock: no other worker is alive, so
         those leases belong to a process that died. The step that was in flight keeps its
@@ -643,9 +700,9 @@ class JobStore:
         now = self.clock.now()
         with self.tx() as conn:
             rows = conn.execute(
-                "SELECT * FROM jobs WHERE state = 'RUNNING' AND "
-                "(lease_owner IS NULL OR lease_owner != ?) ORDER BY created_at, rowid",
-                (owner,),
+                "SELECT * FROM jobs WHERE state = 'RUNNING' AND (lease_owner IS NULL OR "
+                "(lease_owner != ? AND substr(lease_owner, 1, ?) != ?)) ORDER BY created_at, rowid",
+                (owner, len(owner) + 1, owner + ":"),
             ).fetchall()
             for row in rows:
                 conn.execute(
@@ -659,10 +716,11 @@ class JobStore:
 
     def step_begin(self, job_key: str, owner: str, seq: int, name: str) -> StepRow | None:
         """Start an attempt of a step: count it and mark it running. None if the job is no
-        longer running under `owner`."""
+        longer running under `owner`, or is no longer at this step."""
         now = self.clock.now()
         with self.tx() as conn:
-            if self._owned(conn, job_key, owner) is None:
+            held = self._owned(conn, job_key, owner)
+            if held is None or held["cursor"] != seq:
                 return None
             conn.execute(
                 "INSERT INTO steps (job_key, seq, name, state, attempts, started_at) "
@@ -693,10 +751,11 @@ class JobStore:
         """Record a step's output and advance the job, inside the caller's transaction.
 
         Returns False, changing nothing, if the job is no longer running under `owner`
-        (it was cancelled, for example); the caller must then roll back.
+        (it was cancelled, for example) or has moved past this step; the caller must then
+        roll back.
         """
         row = self._owned(conn, job_key, owner)
-        if row is None:
+        if row is None or row["cursor"] != seq:
             return False
         text = canonical_json(output)
         now = self.clock.now()
@@ -814,6 +873,23 @@ class JobStore:
             self._move(conn, row, RETRY_WAIT, lease_owner=None, lease_until=None,
                        next_run_at=self.clock.now())
             self._event(conn, "released", job_key)
+        return True
+
+    def defer(self, job_key: str, owner: str, next_run_at: float, *, reason: str) -> bool:
+        """Hand a running job back to be tried again at `next_run_at`, after a failure that
+        is not a step's own (an error inside the worker). An attempt that had begun is
+        recorded as failed."""
+        with self.tx() as conn:
+            row = self._owned(conn, job_key, owner)
+            if row is None:
+                return False
+            conn.execute(
+                "UPDATE steps SET state = 'FAILED', last_error_json = ? "
+                "WHERE job_key = ? AND seq = ? AND state = 'RUNNING'",
+                (json.dumps({"type": "InternalError", "reason": reason[:200]}), job_key, row["cursor"]),
+            )
+            self._move(conn, row, RETRY_WAIT, lease_owner=None, lease_until=None, next_run_at=next_run_at)
+            self._event(conn, "deferred", job_key, error_type=reason[:120])
         return True
 
     def step_progress(self, job_key: str, seq: int, fraction: float) -> None:

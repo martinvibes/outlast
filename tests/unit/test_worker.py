@@ -186,11 +186,13 @@ def test_deny_rejects(bench):
 
 def test_cancel_during_step_discards_output_and_local_effect(bench):
     entered, leave = threading.Event(), threading.Event()
+    step_threads = []
 
     @workflow("wf", registry=bench.registry)
     class Flow:
         @step
         def commit(ctx):
+            step_threads.append(threading.current_thread())
             entered.set()
             leave.wait(5)
             ctx.effect("e1", lambda conn: conn.execute("INSERT INTO ledger (job_key, note) VALUES ('k1', 'x')").rowcount)
@@ -198,10 +200,11 @@ def test_cancel_during_step_discards_output_and_local_effect(bench):
 
     bench.start()
     bench.submit()
-    entered.wait(5)
+    assert entered.wait(5)
     bench.store.cancel("k1")
     leave.set()
-    time.sleep(0.1)
+    step_threads[0].join(5)  # the step has written its effect, tried to commit, and been refused
+    assert not step_threads[0].is_alive()
     job = bench.store.get("k1")
     assert job.state == "CANCELLED" and job.result is None
     assert bench.ledger() == []
@@ -265,6 +268,7 @@ def test_lost_worker_on_last_attempt_applies_exhaustion_rule(bench):
 def test_pool_runs_two_jobs_at_once_not_three(bench):
     running, peak, release = [0], [0], threading.Event()
     lock = threading.Lock()
+    two_running = threading.Event()
 
     @workflow("wf", registry=bench.registry)
     class Flow:
@@ -273,6 +277,8 @@ def test_pool_runs_two_jobs_at_once_not_three(bench):
             with lock:
                 running[0] += 1
                 peak[0] = max(peak[0], running[0])
+                if running[0] == 2:
+                    two_running.set()
             release.wait(5)
             with lock:
                 running[0] -= 1
@@ -281,8 +287,7 @@ def test_pool_runs_two_jobs_at_once_not_three(bench):
     bench.start()
     for i in range(5):
         bench.submit(f"k{i}")
-    time.sleep(0.2)
-    assert peak[0] == 2
+    assert two_running.wait(5)  # the pool fills; the last assertion shows it never held a third
     release.set()
     for i in range(5):
         bench.wait(f"k{i}", "DONE")
@@ -393,3 +398,219 @@ def test_closing_the_store_under_a_running_worker_is_quiet_and_loses_nothing(tmp
         time.sleep(0.01)
     second.stop(0.5)
     again.close()
+
+
+# ---- a second thread on the same job -------------------------------------------------------
+
+def slow_first_call_flow(bench):
+    """a (blocks on its first call), b, c (blocks until released)."""
+    calls = {"a": 0, "b": 0, "c": 0}
+    box = {"threads": [], "peak": 0, "now": 0}
+    first_in, let_first_go, c_in, let_c_go = (threading.Event() for _ in range(4))
+    lock = threading.Lock()
+
+    @workflow("wf", registry=bench.registry)
+    class Flow:
+        @step(kind="model")
+        def a(ctx):
+            with lock:
+                calls["a"] += 1
+                mine = calls["a"]
+                box["now"] += 1
+                box["peak"] = max(box["peak"], box["now"])
+            try:
+                if mine == 1:
+                    box["threads"].append(threading.current_thread())
+                    first_in.set()
+                    let_first_go.wait(10)
+                    return "from the abandoned thread"
+                return "from the second thread"
+            finally:
+                with lock:
+                    box["now"] -= 1
+
+        @step(kind="model")
+        def b(ctx):
+            calls["b"] += 1
+            return f"b saw a {ctx.outputs['a']}"
+
+        @step
+        def c(ctx):
+            calls["c"] += 1
+            c_in.set()
+            let_c_go.wait(10)
+            return "done"
+
+    return calls, box, first_in, let_first_go, c_in, let_c_go
+
+
+def test_a_step_abandoned_by_stop_cannot_commit_once_the_worker_has_started_again(bench):
+    calls, box, first_in, let_first_go, c_in, let_c_go = slow_first_call_flow(bench)
+    worker = bench.start()
+    bench.submit()
+    assert first_in.wait(5)
+    worker.stop(grace_seconds=0.05)  # the model call outlives the grace period
+    worker.start()                   # the same object again
+    assert c_in.wait(5)              # a second thread has run a and b and is inside c
+    let_first_go.set()               # now the abandoned call returns and tries to commit step a
+    box["threads"][0].join(5)
+    assert bench.store.steps("k1")[0].output == "from the second thread"
+    assert bench.store.get("k1").cursor == 2
+    let_c_go.set()
+    assert bench.wait("k1", "DONE").result == "done"
+    assert calls == {"a": 2, "b": 1, "c": 1}
+    assert bench.store.steps("k1")[1].output == "b saw a from the second thread"
+    assert [e.kind for e in bench.store.events(job_key="k1")].count("step_done") == 3
+
+
+def test_a_job_requeued_while_its_step_still_runs_is_never_run_by_two_threads(bench):
+    calls, box, first_in, let_first_go, c_in, let_c_go = slow_first_call_flow(bench)
+    let_c_go.set()
+    bench.start()
+    bench.submit()
+    assert first_in.wait(5)
+    bench.store.mark_dead("k1", {"type": "OperatorStopped"})
+    bench.store.requeue("k1")        # an operator stops and requeues it; the model call is still out
+    bench.worker.wake()
+    time.sleep(0.2)
+    assert calls["a"] == 1           # it waits for the thread that still has it
+    let_first_go.set()
+    assert bench.wait("k1", "DONE").result == "done"
+    assert calls == {"a": 2, "b": 1, "c": 1} and box["peak"] == 1
+    assert bench.store.steps("k1")[0].output == "from the second thread"
+
+
+# ---- a workflow that changed under a stored job ---------------------------------------------
+
+def three_step_flow(registry, names=("read", "approve", "commit")):
+    def make(name):
+        def body(ctx):
+            if name == "approve":
+                ctx.wait_for_approval("d", {"ask": "ok?"})
+            return name
+        body.__name__ = name
+        return step(body)
+
+    return workflow("wf", registry=registry)(type("Flow", (), {name: make(name) for name in names}))
+
+
+def test_a_job_whose_workflow_lost_the_step_it_was_at_goes_dead_with_a_reason(bench):
+    from outlast.workflow import Registry
+
+    old = bench.registry
+    three_step_flow(old)
+    bench.start()
+    bench.submit()
+    bench.wait("k1", "WAITING_APPROVAL")
+    bench.stop()
+
+    bench.registry = Registry()      # the office was redeployed with a shorter workflow
+    three_step_flow(bench.registry, names=("read",))
+    bench.start()
+    bench.store.decide("k1#d", True, "owner")
+    bench.worker.wake()
+    job = bench.wait("k1", "DEAD")
+    assert job.error["type"] == "WorkflowChanged"
+    assert "step 2" in job.error["message"] and "1 step" in job.error["message"]
+    assert [e.kind for e in bench.store.events(job_key="k1")].count("claimed") == 2  # no spinning
+    bench.stop()
+
+    bench.registry = old             # the old workflow is registered again and the job requeued
+    bench.start()
+    bench.store.requeue("k1")
+    bench.worker.wake()
+    assert bench.wait("k1", "DONE").result == "commit"
+
+
+def test_a_step_recorded_under_another_name_is_a_changed_workflow(bench):
+    from outlast.workflow import Registry
+
+    three_step_flow(bench.registry)
+    bench.start()
+    bench.submit()
+    bench.wait("k1", "WAITING_APPROVAL")
+    bench.stop()
+    bench.registry = Registry()      # same length, but the first step is now something else
+    three_step_flow(bench.registry, names=("parse", "approve", "commit"))
+    bench.start()
+    bench.store.decide("k1#d", True, "owner")
+    bench.worker.wake()
+    job = bench.wait("k1", "DEAD")
+    assert job.error["type"] == "WorkflowChanged"
+    assert "'read'" in job.error["message"] and "'parse'" in job.error["message"]
+
+
+def test_steps_added_after_the_one_a_job_is_at_do_not_stop_it(bench):
+    from outlast.workflow import Registry
+
+    three_step_flow(bench.registry)
+    bench.start()
+    bench.submit()
+    bench.wait("k1", "WAITING_APPROVAL")
+    bench.stop()
+    bench.registry = Registry()
+    three_step_flow(bench.registry, names=("read", "approve", "commit", "notify"))
+    bench.start()
+    bench.store.decide("k1#d", True, "owner")
+    bench.worker.wake()
+    assert bench.wait("k1", "DONE").result == "notify"
+
+
+# ---- failures outside the ordinary path -----------------------------------------------------
+
+def test_an_internal_error_is_retried_with_backoff_a_few_times_and_then_the_job_rests(bench, monkeypatch):
+    seen = []
+
+    def broken(job_key, seq):
+        seen.append(job_key)
+        raise RuntimeError("a bug in the store")
+
+    @workflow("wf", registry=bench.registry)
+    class Flow:
+        @step
+        def only(ctx):
+            return 1
+
+    monkeypatch.setattr(bench.store, "step", broken)
+    bench.start()
+    bench.submit()
+    job = bench.wait("k1", "DEAD")
+    assert job.error["type"] == "InternalError" and "a bug in the store" in job.error["message"]
+    assert len(seen) == 5
+    kinds = [e.kind for e in bench.store.events(job_key="k1")]
+    assert kinds.count("deferred") == 4 and kinds.count("claimed") == 5
+
+
+def test_a_step_that_raises_a_base_exception_fails_like_any_other_error(bench):
+    import asyncio
+
+    @workflow("wf", registry=bench.registry)
+    class Flow:
+        @step(kind="model")  # 60 attempts for passing trouble; this is not passing trouble
+        def read(ctx):
+            raise asyncio.CancelledError()
+
+    bench.start()
+    bench.submit()
+    job = bench.wait("k1", "DEAD")
+    assert job.error["type"] == "CancelledError"
+    assert bench.store.steps("k1")[0].attempts == 5  # the limit for errors that are not the provider's
+
+
+def test_system_exit_after_a_local_effect_releases_the_store_and_the_job_carries_on(bench):
+    @workflow("wf", registry=bench.registry)
+    class Flow:
+        @step
+        def commit(ctx):
+            ctx.effect("ledger", lambda conn: conn.execute(
+                "INSERT INTO ledger (job_key, note) VALUES (?, 'sale')", (ctx.job_key,)).rowcount)
+            if ctx.attempt == 1:
+                raise SystemExit(1)
+            return {"ok": True}
+
+    bench.start()
+    bench.submit()
+    assert bench.wait("k1", "DONE").result == {"ok": True}
+    assert bench.ledger() == [("k1", "sale")]  # the first attempt's write was rolled back, not left pending
+    failures = [e for e in bench.store.events(job_key="k1") if e.kind == "step_failed"]
+    assert [e.data["error_type"] for e in failures] == ["SystemExit"]  # recorded, not a thread that vanished

@@ -309,11 +309,16 @@ def test_void_foreign_leases(store):
     assert row.last_error["type"] == "WorkerLost" and row.attempts == 1
 
 
-def test_heartbeat_extends_leases(store):
+def test_heartbeat_records_that_the_worker_instance_is_alive(store):
+    """`lease_until` is for an operator to see when a worker was last alive. Nothing times
+    out on it: a dead worker's jobs are recovered when the next one starts."""
     running(store)
+    accept(store, "k2")
+    assert store.claim_due(f"{W}:claim-2", 10, 60) == ["k2"]
     before = store.get("k1").lease_until
     store.heartbeat(W, 600)
     assert store.get("k1").lease_until > before + 100
+    assert store.get("k2").lease_until > before + 100  # every claim of the instance
 
 
 # ---- durability settings, events, snapshot ----------------------------------------------
@@ -373,3 +378,102 @@ def test_wait_change_returns_on_change_or_timeout(store):
     began = time.monotonic()
     changed = store.wait_change("k1", job.version, 5.0)
     assert changed.state == "CANCELLED" and time.monotonic() - began < 2.0
+
+
+_V1_EFFECTS = """
+CREATE TABLE effects (
+    effect_key   TEXT PRIMARY KEY,
+    job_key      TEXT NOT NULL,
+    step         TEXT NOT NULL,
+    receipt_json TEXT,
+    applied_at   REAL NOT NULL
+);
+"""
+
+
+def test_a_store_written_before_effects_were_scoped_to_their_job_is_upgraded(tmp_path):
+    import sqlite3
+
+    from outlast.store import SCHEMA_VERSION, JobStore
+
+    path = tmp_path / "jobs.db"
+    old = sqlite3.connect(path)
+    old.executescript(_V1_EFFECTS)
+    old.execute("INSERT INTO effects VALUES ('ledger', 'k1', 'commit', '{\"rows\":1}', 5.0)")
+    old.execute("PRAGMA user_version = 1")
+    old.commit()
+    old.close()
+
+    store = JobStore(path)
+    try:
+        assert store.effect_receipt("k1", "ledger") == (True, {"rows": 1})
+        assert store.effect_receipt("k2", "ledger") == (False, None)
+        with store.tx() as conn:
+            store.effect_record(conn, "ledger", "k2", "commit", {"rows": 1})  # same key, another job
+        assert store.effect_receipt("k2", "ledger") == (True, {"rows": 1})
+        assert store.connection().execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 2
+    finally:
+        store.close()
+
+
+def test_a_store_written_by_a_newer_outlast_is_refused(tmp_path):
+    import sqlite3
+
+    from outlast.errors import OutlastError
+    from outlast.store import JobStore
+
+    path = tmp_path / "jobs.db"
+    newer = sqlite3.connect(path)
+    newer.execute("PRAGMA user_version = 99")
+    newer.close()
+    with pytest.raises(OutlastError, match="newer"):
+        JobStore(path)
+
+
+# ---- fencing: who may write to a running job -----------------------------------------------
+
+def test_a_step_the_job_has_already_passed_can_be_neither_begun_nor_committed(store):
+    running(store)
+    store.step_begin("k1", W, 0, "a")
+    with store.tx() as conn:
+        assert store.step_commit(conn, "k1", W, 0, "first", last=False) is True
+    assert store.get("k1").cursor == 1
+    assert store.step_begin("k1", W, 0, "a") is None
+    with store.tx() as conn:
+        assert store.step_commit(conn, "k1", W, 0, "a late copy", last=False) is False
+    assert store.steps("k1")[0].output == "first" and store.get("k1").cursor == 1
+
+
+def test_claims_of_one_worker_instance_are_told_apart(store):
+    accept(store, "a")
+    assert store.claim_due("inst:claim-1", 10, 60) == ["a"]
+    accept(store, "b")
+    assert store.claim_due("inst:claim-2", 10, 60) == ["b"]
+    store.step_begin("a", "inst:claim-1", 0, "only")
+    with store.tx() as conn:  # the right instance, the wrong claim
+        assert store.step_commit(conn, "a", "inst:claim-2", 0, {"ok": True}, last=True) is False
+    assert store.void_foreign_leases("inst") == []  # both are this instance's
+    assert store.void_foreign_leases("another-instance") == ["a", "b"]
+
+
+def test_claim_due_leaves_out_jobs_the_caller_is_still_busy_with(store):
+    accept(store, "a")
+    accept(store, "b")
+    assert store.claim_due(W, 10, 60, exclude=["a"]) == ["b"]
+    assert store.claim_due(W, 10, 60) == ["a"]
+
+
+def test_mark_dead_by_a_thread_that_no_longer_holds_the_job_changes_nothing(store):
+    running(store)
+    store.cancel("k1")
+    assert store.mark_dead("k1", {"type": "TooLate"}, owner=W).state == "CANCELLED"
+
+
+def test_defer_hands_a_running_job_back_for_later(store):
+    running(store)
+    store.step_begin("k1", W, 0, "only")
+    assert store.defer("k1", "intruder", store.clock.now() + 30, reason="RuntimeError") is False
+    assert store.defer("k1", W, store.clock.now() + 30, reason="RuntimeError") is True
+    job = store.get("k1")
+    assert job.state == "RETRY_WAIT" and job.lease_owner is None and job.next_run_at > store.clock.now() + 20
+    assert store.steps("k1")[0].state == "FAILED" and store.events(job_key="k1")[-1].kind == "deferred"

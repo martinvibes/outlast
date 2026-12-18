@@ -21,7 +21,7 @@ from types import MappingProxyType
 from typing import Any, Literal
 
 from outlast.backoff import Backoff
-from outlast.errors import Reject
+from outlast.errors import EffectMisuse, Reject
 from outlast.hashing import canonical_json
 from outlast.store import Job, JobStore, StepRow
 from outlast.testing import crash
@@ -132,6 +132,22 @@ def workflow(name: str, *, registry: Registry | None = None):
     return register
 
 
+_MUST_NOT_COMMIT = (
+    "a local effect must not commit, roll back or begin a transaction: Outlast commits the "
+    "effect together with its receipt and the step. Only run statements on the connection "
+    "it is given (`with conn:` commits)."
+)
+_TRANSACTION_GONE = (
+    "a local effect ended the store's transaction. Its write may already be applied without "
+    "a receipt, so it is not run again: check the ledger before requeueing this job."
+)
+
+
+def _no_transaction_control(action: int, *_: object) -> int:
+    """SQLite authorizer in force while a local effect's fn runs."""
+    return sqlite3.SQLITE_DENY if action == sqlite3.SQLITE_TRANSACTION else sqlite3.SQLITE_OK
+
+
 class Park(BaseException):
     """Internal signal: the step is waiting for a person. Not an error, and deliberately
     not an Exception, so a step's own `except Exception` cannot swallow it."""
@@ -195,23 +211,25 @@ class Context:
     def effect(
         self, effect_key: str, fn: Callable[[Any], Any], *, external: bool = False
     ) -> Any:
-        """Run a side effect at most once per `effect_key` and return its receipt.
+        """Run a side effect at most once per `effect_key` in this job and return its receipt.
 
         Local (default): `fn(conn)` writes to this store's own SQLite file. The write, its
         receipt and the step's completion commit in one transaction, so it is applied
-        exactly once. Call it last in the step: the store's write lock is held from here
-        until the step commits.
+        exactly once. `fn` only runs statements: it must not commit, roll back or begin a
+        transaction (`with conn:` does), and an attempt to is refused before anything is
+        written. Call it last in the step: the store's write lock is held from here until
+        the step commits, so a model call after it is refused too.
 
         external=True: `fn(effect_key)` acts on an outside system. The receipt is stored
         as soon as fn returns. If the process dies between the two, fn runs again:
         at-least-once. Pass `effect_key` to the outside system if it can deduplicate.
         """
-        found, receipt = self._store.effect_receipt(effect_key)
+        found, receipt = self._store.effect_receipt(self.job_key, effect_key)
         if found:
             return receipt
         if external:
             if self._store.in_tx():
-                raise RuntimeError(
+                raise EffectMisuse(
                     "an external effect cannot follow a local effect in the same step"
                 )
             receipt = to_json_value(fn(effect_key), self.step)
@@ -219,10 +237,22 @@ class Context:
                 self._store.effect_record(conn, effect_key, self.job_key, self.step, receipt)
             return receipt
         conn: sqlite3.Connection = self._store.begin()
-        found, receipt = self._store.effect_receipt(effect_key)  # again, now under the write lock
+        found, receipt = self._store.effect_receipt(self.job_key, effect_key)  # again, now under the write lock
         if found:
             return receipt
-        result = fn(conn)
+        conn.set_authorizer(_no_transaction_control)
+        try:
+            result = fn(conn)
+        except BaseException as exc:
+            if not conn.in_transaction:
+                raise EffectMisuse(_TRANSACTION_GONE) from exc
+            if isinstance(exc, sqlite3.DatabaseError) and "not authorized" in str(exc):
+                raise EffectMisuse(_MUST_NOT_COMMIT) from exc
+            raise
+        finally:
+            conn.set_authorizer(None)
+        if not conn.in_transaction:
+            raise EffectMisuse(_TRANSACTION_GONE)
         receipt = to_json_value(None if isinstance(result, sqlite3.Cursor) else result, self.step)
         self._store.effect_record(conn, effect_key, self.job_key, self.step, receipt)
         crash.point("effect.applied")
@@ -241,6 +271,13 @@ class Context:
     def agent_turn(self, agent_factory: Callable[[], Any], message: str, **options: Any):
         """Run one OpenMinion turn, record it, and let its error be classified."""
         from outlast.agent_turn import run_turn
+
+        if self._store.in_tx():
+            raise EffectMisuse(
+                "a model call cannot come after a local effect in the same step: the store's "
+                "write lock is held until the step commits. Make the call first, or give the "
+                "effect a step of its own."
+            )
 
         return run_turn(self, agent_factory, message, **options)
 

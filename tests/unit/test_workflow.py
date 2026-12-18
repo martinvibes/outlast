@@ -221,3 +221,93 @@ def test_wait_for_approval_parks_then_returns_after_approve(bench):
     assert approval.prompt == {"ask": "record 500 dead birds?"}
     bench.store.decide(approval.approval_id, True, "owner")
     assert bench.wait("k1", "DONE").result == {"approved": True}
+
+
+INSERT_SALE = "INSERT INTO ledger (job_key, note) VALUES (?, 'sale')"
+
+
+def test_two_jobs_using_the_same_effect_key_each_apply_their_own_effect(bench):
+    """An effect key names an effect within its job. A key that does not mention the job
+    (the natural way to write it) must not hand one job another job's receipt."""
+
+    @workflow("wf", registry=bench.registry)
+    class Flow:
+        @step
+        def commit(ctx):
+            return ctx.effect("commit", lambda conn: {
+                "for": ctx.job_key, "rows": conn.execute(INSERT_SALE, (ctx.job_key,)).rowcount})
+
+    bench.start()
+    bench.submit("k1")
+    bench.submit("k2")
+    assert bench.wait("k1", "DONE").result == {"for": "k1", "rows": 1}
+    assert bench.wait("k2", "DONE").result == {"for": "k2", "rows": 1}
+    assert sorted(bench.ledger()) == [("k1", "sale"), ("k2", "sale")]
+
+
+@pytest.mark.parametrize("how", ["with", "commit", "sql", "rollback"])
+def test_an_effect_that_tries_to_end_the_transaction_is_stopped_before_anything_is_written(bench, how):
+    def write(conn, job_key):
+        if how == "with":
+            with conn:  # commits on the way out
+                conn.execute(INSERT_SALE, (job_key,))
+        else:
+            conn.execute(INSERT_SALE, (job_key,))
+            {"commit": conn.commit, "rollback": conn.rollback, "sql": lambda: conn.execute("COMMIT")}[how]()
+        return {"ok": True}
+
+    @workflow("wf", registry=bench.registry)
+    class Flow:
+        @step
+        def commit(ctx):
+            return ctx.effect("ledger", lambda conn: write(conn, ctx.job_key))
+
+    bench.start()
+    bench.submit()
+    job = bench.wait("k1", "DEAD")
+    assert job.error["type"] == "EffectMisuse" and "must not commit" in job.error["message"]
+    assert bench.ledger() == []  # nothing reached the ledger
+    assert bench.store.steps("k1")[0].attempts == 1  # and no retry could write it a second time
+    bench.submit("k2", method="wf")  # the connection is usable again: the next job is judged the same way
+    assert bench.wait("k2", "DEAD").error["type"] == "EffectMisuse"
+
+
+def test_an_effect_that_ends_the_transaction_anyway_is_never_run_again(bench):
+    """The backstop: if the transaction is gone after fn, the write may be in the ledger with
+    no receipt. Running fn again would write it twice, so the job stops for a person."""
+
+    def write(conn, job_key):
+        conn.execute(INSERT_SALE, (job_key,))
+        conn.set_authorizer(None)  # going out of its way
+        conn.commit()
+        raise Transient("and then a failure that would normally be retried")
+
+    @workflow("wf", registry=bench.registry)
+    class Flow:
+        @step
+        def commit(ctx):
+            return ctx.effect("ledger", lambda conn: write(conn, ctx.job_key))
+
+    bench.start()
+    bench.submit()
+    job = bench.wait("k1", "DEAD")
+    assert job.error["type"] == "EffectMisuse" and "may already be applied" in job.error["message"]
+    assert bench.ledger() == [("k1", "sale")] and bench.store.steps("k1")[0].attempts == 1
+
+
+def test_a_model_call_cannot_follow_a_local_effect_in_the_same_step(bench):
+    """The store's write lock is held from a local effect until the step commits. A model call
+    there would block every submit and status request for as long as the call takes."""
+
+    @workflow("wf", registry=bench.registry)
+    class Flow:
+        @step
+        def commit(ctx):
+            ctx.effect("ledger", lambda conn: conn.execute(INSERT_SALE, (ctx.job_key,)).rowcount)
+            return ctx.agent_turn(lambda: None, "summarise it")
+
+    bench.start()
+    bench.submit()
+    job = bench.wait("k1", "DEAD")
+    assert job.error["type"] == "EffectMisuse" and "after a local effect" in job.error["message"]
+    assert bench.ledger() == [] and bench.store.steps("k1")[0].attempts == 1

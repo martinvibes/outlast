@@ -114,3 +114,14 @@ def test_canonical_json_keeps_unicode_and_rejects_nan():
     assert canonical_json({"b": "₦", "a": 1}) == '{"a":1,"b":"₦"}'
     with pytest.raises(ValueError):
         canonical_json({"x": float("nan")})
+
+
+def test_hash_is_the_same_before_and_after_the_wire_for_keys_that_are_not_strings():
+    """JSON turns every key into a string. Sorting must happen after that, or {3: .., 10: ..}
+    hashes one way on the sender and another on the worker."""
+    import json
+
+    sent = {"deaths_by_pen": {3: 12, 10: 4}, "pair": (1, 2)}
+    arrived = json.loads(json.dumps(sent))
+    assert canonical_json(sent) == canonical_json(arrived) == '{"deaths_by_pen":{"10":4,"3":12},"pair":[1,2]}'
+    assert input_sha256("m", sent) == input_sha256("m", arrived)

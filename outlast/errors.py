@@ -1,11 +1,11 @@
-"""Outlast's exceptions and the rule that sorts any step failure into one of four kinds."""
+"""Outlast's exceptions and the rule that sorts any step failure into one of five kinds."""
 
 from __future__ import annotations
 
 import sqlite3
 from typing import Literal
 
-Kind = Literal["reject", "transient", "validation", "other"]
+Kind = Literal["reject", "transient", "validation", "fatal", "other"]
 
 _TRANSIENT_NAMES = {"ProviderError", "TurnTimeoutError"}
 _VALIDATION_NAMES = {"AgentOutputValidationError"}
@@ -29,6 +29,15 @@ class OutputInvalid(Exception):
 
 class OutlastError(Exception):
     pass
+
+
+class Fatal(OutlastError):
+    """A step failed in a way no retry can fix, or that a retry would make worse. The job
+    goes DEAD at once and waits for a person."""
+
+
+class EffectMisuse(Fatal):
+    """A step used `ctx.effect` in a way that would break its exactly-once promise."""
 
 
 class InputConflict(OutlastError):
@@ -59,6 +68,8 @@ def classify(exc: BaseException) -> Kind:
     """
     if isinstance(exc, Reject):
         return "reject"
+    if isinstance(exc, Fatal):
+        return "fatal"
     names = {cls.__name__ for cls in type(exc).__mro__}
     if isinstance(exc, OutputInvalid) or names & _VALIDATION_NAMES:
         return "validation"
