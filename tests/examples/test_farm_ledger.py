@@ -128,3 +128,17 @@ def test_totals_and_debts_are_computed_from_the_rows(conn):
     assert ledger.owing(conn) == {"Mama Tunde": 25_000}
     text = ledger.render_today(ledger.today(conn, DAY), ledger.owing(conn))
     assert "birds died: 14 (pen 1: 2, pen 3: 12)" in text and "owed to the farm: ₦25,000 (Mama Tunde ₦25,000)" in text
+
+
+def test_the_office_command_refuses_to_start_without_a_token_or_a_key(tmp_path, monkeypatch, capsys):
+    from examples.farmhand.__main__ import main
+
+    monkeypatch.delenv("OUTLAST_A2A_TOKEN", raising=False)
+    assert main(["office", "--dir", str(tmp_path)]) == 2
+    assert "OUTLAST_A2A_TOKEN" in capsys.readouterr().err
+
+    monkeypatch.setenv("OUTLAST_A2A_TOKEN", "t" * 32)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    assert main(["office", "--dir", str(tmp_path), "--provider", "groq"]) == 2
+    assert "GROQ_API_KEY" in capsys.readouterr().err
+    assert not (tmp_path / "office.db").exists()  # nothing was set up

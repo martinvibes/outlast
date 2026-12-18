@@ -33,6 +33,16 @@ def _office(args: argparse.Namespace) -> int:
     if not token.strip():
         print("set OUTLAST_A2A_TOKEN: the office refuses to serve A2A without a token", file=sys.stderr)
         return 2
+    if args.provider:
+        # A live provider: its own OpenMinion home under --dir, the key read from the environment.
+        from examples.long_brief.profiles import PROFILES, MissingKey, build_home
+
+        profile = PROFILES[args.provider]
+        try:
+            os.environ.update(build_home(profile, args.dir / "home", base_url=profile.upstream))
+        except MissingKey as exc:
+            print(exc, file=sys.stderr)
+            return 2
     clock = Clock()
     store = JobStore(args.dir / "office.db", clock=clock)
     ledger.set_up(store.connection())
@@ -64,7 +74,11 @@ def _demo(args: argparse.Namespace) -> int:
     from examples.farmhand import demo
 
     out = args.out or Path("runs") / "farmhand-demo" / time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-    return demo.run(out, fail_rate=args.fail, seed=args.seed).code
+    try:
+        return demo.run(out, fail_rate=args.fail, seed=args.seed).code
+    except TimeoutError as gave_up:  # the message says what each part was doing
+        print(f"\nFAIL: {gave_up}", file=sys.stderr)
+        return 1
 
 
 def _accuracy(args: argparse.Namespace) -> int:
@@ -107,6 +121,9 @@ def main(argv: list[str] | None = None) -> int:
     office = commands.add_parser("office", help="the office service: job store, worker, A2A endpoint, ledger")
     office.add_argument("--dir", type=Path, required=True, help="folder for office.db and a2a.db")
     office.add_argument("--port", type=int, default=18790, help="A2A port on 127.0.0.1 (0 picks one)")
+    office.add_argument("--provider", choices=("groq", "portal", "portal-gemma4"), default=None,
+                        help="build an OpenMinion home for this live provider under --dir "
+                             "(default: use the OPENMINION_HOME already in the environment)")
     office.add_argument("--pool", type=int, default=2, help="reports worked on at once")
     office.add_argument("--turn-timeout", type=float, default=900.0, help="longest one model turn may take, seconds")
     office.add_argument("--retry-base", type=float, default=5.0, help="first wait after a failed turn, seconds")

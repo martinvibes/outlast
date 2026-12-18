@@ -21,6 +21,7 @@ every report that should be recorded is there exactly once and nothing else is.
 
 from __future__ import annotations
 
+import json
 import secrets
 import socket
 import sqlite3
@@ -168,9 +169,35 @@ class Demo:
         deadline = time.monotonic() + timeout
         while not done():
             if time.monotonic() > deadline:
-                raise TimeoutError(f"the demo waited {timeout:.0f}s for {what}")
+                raise TimeoutError(f"the demo waited {timeout:.0f}s for {what}\n{self.state_of_things()}")
             self.owner_decides()
             time.sleep(0.05)
+
+    def state_of_things(self) -> str:
+        """What each part was doing: the message of a wait that gave up, so that the reader
+        can tell a slow machine from a broken service."""
+        lines = []
+        if self.office is not None:
+            lines.append(f"office process {self.office.pid}: {'running' if self.office.alive() else 'not running'}")
+            said = self.office.output().splitlines()[-40:]
+            lines += [f"  office said: {line}" for line in said] or ["  office said nothing"]
+        lines.append(f"stand-in model: {self.requests['sent']} requests, {self.requests['failed']} failed on purpose")
+        lines.append("reports the field service holds:")
+        for key in self.sent:
+            row = self.box.get(key)
+            if row is not None:
+                lines.append(
+                    f"  {key}: {row.state}, sent to the office {row.submit_n} times, asked about {row.polls} times, "
+                    f"{row.failures} failed calls, office says {row.worker_state or 'nothing yet'}"
+                    + (f", error {json.dumps(row.error)[:300]}" if row.error else "")
+                )
+        lines.append("jobs the office holds:")
+        for job in self.store.list_jobs():
+            steps = ", ".join(f"{s.name} {s.state} after {s.attempts} tries" for s in self.store.steps(job.job_key))
+            lines.append(f"  {job.job_key}: {job.state}; steps: {steps or 'none started'}")
+            for event in self.store.events(job_key=job.job_key)[-4:]:
+                lines.append(f"    {event.kind} {event.step or ''} {json.dumps(event.data)[:300]}")
+        return "\n".join(lines)
 
     def a_first_reading_is_saved(self) -> bool:
         """Some job has its first reading checkpointed and is not finished yet."""
@@ -232,9 +259,9 @@ class Demo:
                     if row.state == "DONE" and row.name in MODEL_STEPS
                 ]
         self.unfinished_at_kill = len(self.saved)
+        saved = sum(map(len, self.saved.values()))
         self.say("demo", f"office killed with SIGKILL (pid {self.office.pid}): {self.unfinished_at_kill} of "
-                         f"{len(jobs)} jobs it holds are unfinished, with {sum(map(len, self.saved.values()))} "
-                         "model turns already saved")
+                         f"{len(jobs)} jobs it holds are unfinished; model turns they had already saved: {saved}")
 
         self.head("Act 2: staff keep reporting while the office is down")
         for line in ACT_2:
@@ -299,8 +326,8 @@ class Demo:
             f"model requests: {self.requests['sent']} sent, {failed} failed on purpose "
             f"({failed / max(1, self.requests['sent']):.0%}); agent turns: {turns['attempted']} tried, "
             f"{turns['ok']} answered",
-            f"office killed {self.kills} time with {self.unfinished_at_kill} jobs unfinished and {saved} of their "
-            f"model turns saved; of those turns, run again after the restart: {repeated}",
+            f"office killed {self.kills} time with {self.unfinished_at_kill} jobs unfinished; model turns they "
+            f"had already saved: {saved}; of those, run again after the restart: {repeated}",
             f"over the whole run, checkpoints saved {summary['turns_not_repeated']} turns that a script starting "
             "again from the top after each failure would have run again",
             f"owner asked {len(OWNER_SAYS)} times: 1 approved and recorded, 1 denied and not recorded",
