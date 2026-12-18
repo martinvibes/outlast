@@ -1,0 +1,220 @@
+"""Runs one arm of the benchmark through one schedule and judges the outcome.
+
+A run has a fault phase (jobs arrive; the schedule's faults strike) and a settle phase (no
+more faults; whatever is unfinished gets `settle` more simulated seconds). Then both
+processes are stopped and the oracle classifies every business key from the ledger and
+from what the sender believes.
+
+Everything runs on this machine against a simulated provider, on a clock sped up `speed`
+times. OpenMinion's A2A layer keeps real time, so its stale-heartbeat limit is set to the
+smallest value it accepts, 1 real second, which is `speed` simulated seconds: with the
+default speed that is 600 s, more lenient than its real default of 300 s.
+"""
+
+from __future__ import annotations
+
+import json
+import socket
+import sys
+import threading
+import time
+from collections import Counter
+from importlib.metadata import version
+from pathlib import Path
+
+from outlast.chaos import baseline, outlast_arm, workload
+from outlast.chaos.common import POOL
+from outlast.chaos.faults import Schedule
+from outlast.chaos.flaky_provider import FlakyProvider
+from outlast.chaos.oracle import Oracle, merge_beliefs, summarize
+from outlast.chaos.partition import Partition
+from outlast.clock import Clock
+from outlast.hashing import input_sha256
+from outlast.testing import procs
+from outlast.testing.bystander import a2actl_agents_list
+
+ARMS = {  # name -> (process arm, live view)
+    "baseline1": ("baseline1", False),
+    "baseline2": ("baseline2", False),
+    "outlast": ("outlast", False),
+    "outlast_view": ("outlast", True),
+}
+STATS = Path(__file__).resolve().parents[2] / "research" / "portal-stats-7d-2026-12-17.json"
+
+
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def make_provider(spec: str, seed: int, clock: Clock, stats: Path = STATS) -> FlakyProvider:
+    if spec == "replay":
+        return FlakyProvider(seed=seed, clock=clock, replay_path=stats)
+    if spec.startswith("fixed:"):
+        return FlakyProvider(seed=seed, clock=clock, fail_rate=float(spec.split(":", 1)[1]))
+    raise ValueError(f"provider must be 'replay' or 'fixed:<rate>', not {spec!r}")
+
+
+class Stage:
+    """The two processes of an arm, the link between them, and the faults applied to them."""
+
+    def __init__(self, arm: str, directory: Path, schedule_path: Path, provider_url: str, *,
+                 speed: float, steps: int, stale: int) -> None:
+        self.base, self.view = ARMS[arm]
+        self.dir = directory
+        self.env = {"OUTLAST_CLOCK_SPEED": str(speed)}
+        self.port = free_port()
+        self.link = Partition("127.0.0.1", self.port)
+        self.link.start()
+        self.common = [sys.executable, "-m", "outlast.chaos.arm_proc", "--arm", self.base, "--dir", str(directory),
+                       "--steps", str(steps), "--stale", str(stale)]
+        self.worker_args = ["--role", "worker", "--port", str(self.port), "--provider", provider_url]
+        self.sender_args = ["--role", "sender", "--url", f"http://127.0.0.1:{self.link.port}",
+                            "--schedule", str(schedule_path)] + (["--view"] if self.view else [])
+        self.stale = stale
+        self.worker: procs.Proc | None = None
+        self.sender: procs.Proc | None = None
+        self.down = {"worker": 0, "sender": 0}
+        self.frozen = 0
+        self.cuts = 0
+        self.applied: Counter = Counter()
+        self.t0 = 0.0
+
+    def _spawn(self, extra: list[str]) -> procs.Proc:
+        last: Exception | None = None
+        for _ in range(3):
+            try:
+                return procs.spawn(self.common + extra, env=self.env, timeout=30)
+            except RuntimeError as exc:  # most often the port, not yet released by the process just killed
+                last = exc
+                time.sleep(0.2)
+        raise RuntimeError(f"could not start {extra[:2]}: {last}")
+
+    def start_worker(self) -> None:
+        self.worker = self._spawn(self.worker_args)
+
+    def start_sender(self) -> None:
+        self.sender = self._spawn(self.sender_args + ["--t0", repr(self.t0)])
+
+    def apply(self, action: str, mode: str = "") -> None:
+        self.applied[action] += 1
+        if action in ("kill_worker", "kill_sender"):
+            who = action.split("_")[1]
+            self.down[who] += 1
+            proc = getattr(self, who)
+            if proc is not None and proc.alive():
+                proc.kill()
+        elif action in ("start_worker", "start_sender"):
+            who = action.split("_")[1]
+            self.down[who] -= 1
+            if self.down[who] == 0:
+                self.start_worker() if who == "worker" else self.start_sender()
+                if who == "worker" and self.frozen:
+                    self.worker.suspend()  # a freeze that is still on covers the new process too
+        elif action == "suspend_worker":
+            self.frozen += 1
+            if self.worker is not None and self.worker.alive():
+                self.worker.suspend()
+        elif action == "resume_worker":
+            self.frozen -= 1
+            if self.frozen == 0 and self.worker is not None and self.worker.alive():
+                self.worker.resume()
+        elif action == "partition":
+            self.cuts += 1
+            getattr(self.link, mode)()
+        elif action == "heal":
+            self.cuts -= 1
+            if self.cuts == 0:
+                self.link.heal()
+        elif action == "bystander":
+            work = self.dir / "bystander"
+            work.mkdir(exist_ok=True)
+            threading.Thread(target=a2actl_agents_list, args=(self.dir / "a2a.db", self.stale, work),
+                             daemon=True).start()
+
+    def stop(self) -> None:
+        for proc in (self.sender, self.worker):
+            if proc is not None and proc.alive():
+                proc.resume()
+                proc.terminate()
+        for proc in (self.sender, self.worker):
+            if proc is not None and proc.wait_exit(5) is None:
+                proc.kill()
+        self.link.stop()
+
+
+def timeline(schedule: Schedule) -> list[tuple[float, str, str]]:
+    """(at, action, mode) for every fault and for the end of every fault that lasts."""
+    ends = {"kill_worker": "start_worker", "kill_sender": "start_sender",
+            "suspend_worker": "resume_worker", "partition": "heal"}
+    out = []
+    for fault in schedule.events:
+        out.append((fault.at, fault.kind, fault.mode))
+        if fault.kind in ends:
+            out.append((fault.at + fault.duration, ends[fault.kind], ""))
+    return sorted(out, key=lambda item: item[0])
+
+
+def run_arm(arm: str, schedule: Schedule, out_dir: Path, *, speed: float = 600.0, steps: int = 3,
+            provider: str = "replay", settle: float = 86_400.0, stale: int = 1, stats: Path = STATS) -> dict:
+    began = time.monotonic()
+    clock = Clock(speed)
+    directory = Path(out_dir) / arm
+    directory.mkdir(parents=True, exist_ok=True)
+    schedule_path = directory / "schedule.json"
+    schedule_path.write_text(json.dumps(schedule.to_json()))
+    module = outlast_arm if ARMS[arm][0] == "outlast" else baseline
+    flaky = make_provider(provider, schedule.seed, clock, stats).start()
+    stage = Stage(arm, directory, schedule_path, flaky.url, speed=speed, steps=steps, stale=stale)
+    settled_after: float | None = None
+    try:
+        stage.start_worker()
+        stage.t0 = clock.now() + speed * 1.5  # the run starts 1.5 real seconds from now
+        stage.start_sender()
+        for at, action, mode in timeline(schedule):
+            clock.sleep(stage.t0 + at - clock.now())
+            stage.apply(action, mode)
+        clock.sleep(stage.t0 + schedule.duration - clock.now())
+        limit = stage.t0 + schedule.duration + settle
+        while clock.now() < limit:
+            rows = module.beliefs(directory)
+            if len(rows) == len(schedule.jobs) and all(belief != "trying" for *_, belief in rows):
+                settled_after = clock.now() - stage.t0 - schedule.duration
+                break
+            time.sleep(0.25)
+    finally:
+        stage.stop()
+        flaky.stop()
+
+    oracle = Oracle()
+    for job in schedule.jobs:
+        oracle.submitted(job.business_key, input_sha256(workload.METHOD, job.input))
+    classified = oracle.classify(module.ledger_rows(directory), merge_beliefs(module.beliefs(directory)))
+    counts = summarize(classified)
+    result = {
+        "arm": arm,
+        "seed": schedule.seed,
+        "schedule_digest": schedule.digest(),
+        "business_keys": len(classified),
+        "submissions": dict(Counter(job.kind for job in schedule.jobs)),
+        "counts": counts,
+        "provider": {"mode": flaky.mode, "requests": flaky.requests, "failures": flaky.failures,
+                     "requests_per_completed_key": round(flaky.requests / counts["completed"], 2)
+                     if counts["completed"] else None},
+        "phases": {"fault_clock_seconds": schedule.duration, "settle_limit_clock_seconds": settle,
+                   "settled": settled_after is not None,
+                   "settled_after_clock_seconds": None if settled_after is None else round(max(settled_after, 0.0), 1)},
+        "faults_applied": {kind: stage.applied.get(kind, 0)
+                           for kind in ("kill_worker", "kill_sender", "suspend_worker", "partition", "bystander")},
+        "wall_seconds": round(time.monotonic() - began, 1),
+        "settings": {
+            "clock_speed": speed, "model_calls_per_job": steps, "a2a_stale_heartbeat_real_seconds": stale,
+            "a2a_stale_heartbeat_clock_seconds": stale * speed, "outlast_worker_pool": POOL,
+            "live_view": ARMS[arm][1], "openminion": version("openminion"), "python": sys.version.split()[0],
+            **baseline.settings(),
+        },
+        "not_completed": {key: kind for key, kind in sorted(classified.items()) if kind != "completed"},
+    }
+    (directory / "result.json").write_text(json.dumps(result, indent=2))
+    return result

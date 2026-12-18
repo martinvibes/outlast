@@ -11,7 +11,8 @@ Faults:
     bystander       run OpenMinion's read-only `a2actl agents list` on the worker's A2A store
 
 Jobs: `normal` jobs come from submitter "a". A `duplicate` is the same key and input sent
-again later by submitter "b"; a `conflicting` job is the same key with other input from "b".
+again later by "a2", a second process of the same sender that has no record of the first
+submission. A `conflicting` job is the same key with other input from another sender, "b".
 """
 
 from __future__ import annotations
@@ -40,7 +41,7 @@ class JobSpec:
     business_key: str
     input: dict
     kind: str        # normal | duplicate | conflicting
-    submitter: str   # a | b
+    submitter: str   # a | a2 | b
 
 
 @dataclass(frozen=True)
@@ -105,7 +106,7 @@ def build_schedule(seed: int, *, jobs: int, duration: float, rates: FaultRates |
     for position, first in enumerate(picked):
         later = round(min(duration, first.at + rng.uniform(1.0, 3600.0)), 3)
         if position < duplicates:
-            extras.append(JobSpec(later, first.business_key, first.input, "duplicate", "b"))
+            extras.append(JobSpec(later, first.business_key, first.input, "duplicate", "a2"))
         else:
             edited = {**first.input, "text": first.input["text"] + " (edited)"}
             extras.append(JobSpec(later, first.business_key, edited, "conflicting", "b"))

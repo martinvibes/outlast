@@ -70,3 +70,16 @@ class Oracle:
 def summarize(classified: Mapping[str, str]) -> dict[str, int]:
     counts = Counter(classified.values())
     return {name: counts.get(name, 0) for name in CLASSES}
+
+
+def merge_beliefs(rows: Iterable[tuple[str, str, str, str]]) -> dict[tuple[str, str], str]:
+    """rows: (submitter, business_key, input_sha256, belief). Two submitters can send the
+    same input under one key; that input counts as "done" only if every one of them was
+    told so. Otherwise the least settled belief stands."""
+    rank = {"trying": 0, "gave_up": 1, "conflict": 2, "done": 3}
+    merged: dict[tuple[str, str], str] = {}
+    for _submitter, key, sha, belief in rows:
+        held = merged.get((key, sha))
+        if held is None or rank[belief] < rank[held]:
+            merged[(key, sha)] = belief
+    return merged

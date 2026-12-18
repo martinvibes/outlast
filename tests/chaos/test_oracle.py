@@ -68,3 +68,12 @@ def test_every_submitted_key_is_classified_and_rows_for_unknown_keys_are_wrong()
     counts = summarize(result)
     assert set(counts) == set(CLASSES)
     assert (counts["completed"], counts["failed"], counts["wrong"], counts["lost"]) == (1, 1, 1, 0)
+
+
+def test_an_input_two_submitters_sent_is_done_only_when_both_were_told():
+    from outlast.chaos.oracle import merge_beliefs
+
+    rows = [("a", "k", A, "done"), ("b", "k", A, "trying"), ("b", "k2", B, "conflict"), ("a", "k2", A, "done")]
+    assert merge_beliefs(rows) == {("k", A): "trying", ("k2", B): "conflict", ("k2", A): "done"}
+    assert merge_beliefs([("a", "k", A, "done"), ("b", "k", A, "done")]) == {("k", A): "done"}
+    assert merge_beliefs([("a", "k", A, "gave_up"), ("b", "k", A, "done")]) == {("k", A): "gave_up"}

@@ -96,8 +96,19 @@ def test_schedule_jobs_duplicates_and_conflicts():
     assert all(j.submitter == "a" for j in normal.values())
     for extra in duplicates + conflicting:
         first = normal[extra.business_key]
-        assert extra.submitter == "b" and extra.at > first.at
+        assert extra.at > first.at
         assert (extra.input == first.input) == (extra.kind == "duplicate")
+    assert {j.submitter for j in duplicates} == {"a2"} and {j.submitter for j in conflicting} == {"b"}
     assert len({j.business_key for j in duplicates + conflicting}) == 20  # one extra per key at most
     assert all(0 <= j.at <= 86_400.0 for j in schedule.jobs)
     assert [j.at for j in schedule.jobs] == sorted(j.at for j in schedule.jobs)
+
+
+def test_a_duplicate_comes_from_the_same_sender_and_a_conflict_from_another():
+    """"a2" is a second process of sender a that has no record of what a sent (a replica, or
+    a sender that lost its disk). A key reused by a different sender is not a duplicate."""
+    from outlast.chaos.common import SUBMITTERS, sender_name
+
+    assert sender_name("a") == sender_name("a2") == "chaos.field.a"
+    assert sender_name("b") == "chaos.field.b"
+    assert tuple(SUBMITTERS) == ("a", "a2", "b")
