@@ -348,3 +348,48 @@ def test_backoff_due_while_stopped_runs_on_start(bench):
                             to_state="RETRY_WAIT", next_run_at=bench.clock.now() - 100)
     bench.start()
     assert bench.wait("k1", "DONE", timeout=2).result == {"attempt": 2}
+
+
+def test_closing_the_store_under_a_running_worker_is_quiet_and_loses_nothing(tmp_path, caplog):
+    """Shutdown order goes wrong in real programs. Closing the store while a step is running
+    must not crash, must not log errors for ever, and the job must finish after a restart."""
+    import logging
+    import threading
+
+    from outlast.store import JobStore
+    from outlast.worker import Worker
+
+    bench = Bench(tmp_path)
+    started, release = threading.Event(), threading.Event()
+    mine: list[threading.Thread] = []
+
+    @workflow("wf", registry=bench.registry)
+    class Flow:
+        @step
+        def slow(ctx):
+            mine.append(threading.current_thread())
+            started.set()
+            release.wait(5)
+            return {"ok": True}
+
+    bench.submit("k1")
+    worker = bench.start()
+    assert started.wait(5)
+    with caplog.at_level(logging.WARNING, logger="outlast"):
+        bench.store.close()  # the wrong order: the worker is still running
+        release.set()
+        mine[0].join(5)  # the job thread meets the closed store and ends
+        assert not mine[0].is_alive()
+        time.sleep(0.1)  # a few loop ticks against the closed store
+        worker.stop(0.5)
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR] == []
+
+    again = JobStore(bench.path, clock=bench.clock)
+    second = Worker(again, bench.registry, poll_interval=0.01, seed=1)
+    second.start()
+    deadline = time.monotonic() + 8
+    while again.get("k1").state != "DONE":
+        assert time.monotonic() < deadline, again.get("k1")
+        time.sleep(0.01)
+    second.stop(0.5)
+    again.close()

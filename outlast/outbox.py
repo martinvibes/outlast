@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import threading
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -18,6 +17,7 @@ from typing import Any
 from outlast.clock import Clock
 from outlast.errors import InputConflict, InputTooLarge, UnknownJob
 from outlast.hashing import canonical_json, input_sha256
+from outlast.sqlite_conns import ThreadConnections
 from outlast.store import _check_key
 
 QUEUED = "QUEUED"        # not yet confirmed as accepted by the worker
@@ -123,36 +123,15 @@ class Outbox:
         self.sender = sender
         self.clock = clock or Clock()
         self.max_input_bytes = max_input_bytes
-        self._local = threading.local()
-        self._all: list[sqlite3.Connection] = []
-        self._all_lock = threading.Lock()
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._conns = ThreadConnections(self.path, "outbox")
         self.connection().executescript(_SCHEMA)
 
     def connection(self) -> sqlite3.Connection:
-        conn = getattr(self._local, "conn", None)
-        if conn is None:
-            conn = sqlite3.connect(
-                self.path, timeout=30.0, isolation_level=None, check_same_thread=False
-            )
-            conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA journal_mode = WAL")
-            conn.execute("PRAGMA synchronous = FULL")
-            conn.execute("PRAGMA busy_timeout = 30000")
-            self._local.conn = conn
-            with self._all_lock:
-                self._all.append(conn)
-        return conn
+        return self._conns.get()
 
     def close(self) -> None:
-        with self._all_lock:
-            for conn in self._all:
-                try:
-                    conn.close()
-                except sqlite3.Error:
-                    pass
-            self._all.clear()
-        self._local = threading.local()
+        self._conns.close()
 
     @contextmanager
     def tx(self) -> Iterator[sqlite3.Connection]:

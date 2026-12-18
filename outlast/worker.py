@@ -130,6 +130,8 @@ class Worker:
             try:
                 self._dispatch()
             except Exception:  # the loop must outlive any one bad tick
+                if self.store.closed:
+                    return  # the store was closed under us: nothing more can be done here
                 log.exception("worker loop tick failed")
             self._wake.wait(self.poll_interval)
             self._wake.clear()
@@ -166,6 +168,8 @@ class Worker:
             try:
                 self.store.heartbeat(self.instance_id, self.lease_seconds)
             except Exception:
+                if self.store.closed:
+                    return
                 log.exception("lease heartbeat failed")
 
     # ---- running a job -------------------------------------------------------------------
@@ -189,6 +193,8 @@ class Worker:
                 if not self._run_step(job, flow.steps[job.cursor], last=job.cursor == len(flow.steps) - 1):
                     return
         except Exception:
+            if self.store.closed:
+                return  # closed mid-job: the step is not committed and runs again after a restart
             log.exception("job %s: internal error; it will be picked up again", job_key)
             try:
                 self.store.rollback()

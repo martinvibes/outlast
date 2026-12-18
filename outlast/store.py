@@ -21,6 +21,7 @@ from typing import Any
 from outlast.clock import Clock
 from outlast.errors import InvalidTransition, UnknownJob
 from outlast.hashing import canonical_json, input_sha256
+from outlast.sqlite_conns import ThreadConnections
 
 ACCEPTED = "ACCEPTED"
 RUNNING = "RUNNING"
@@ -206,12 +207,9 @@ class JobStore:
     def __init__(self, path: str | Path, *, clock: Clock | None = None) -> None:
         self.path = Path(path)
         self.clock = clock or Clock()
-        self._local = threading.local()
-        self._all: list[sqlite3.Connection] = []
-        self._all_lock = threading.Lock()
-        self._cond = threading.Condition()
-        self._closed = False
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._conns = ThreadConnections(self.path, "job store")
+        self._cond = threading.Condition()
         conn = self.connection()
         conn.executescript(_SCHEMA)
         conn.execute("PRAGMA user_version = 1")
@@ -220,32 +218,17 @@ class JobStore:
 
     def connection(self) -> sqlite3.Connection:
         """This thread's connection. Application tables can share the file through it."""
-        conn = getattr(self._local, "conn", None)
-        if conn is None:
-            if self._closed:
-                raise sqlite3.ProgrammingError("job store is closed")
-            conn = sqlite3.connect(
-                self.path, timeout=30.0, isolation_level=None, check_same_thread=False
-            )
-            conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA journal_mode = WAL")
-            conn.execute("PRAGMA synchronous = FULL")
-            conn.execute("PRAGMA busy_timeout = 30000")
-            self._local.conn = conn
-            with self._all_lock:
-                self._all.append(conn)
-        return conn
+        return self._conns.get()
+
+    @property
+    def closed(self) -> bool:
+        return self._conns.closed
 
     def close(self) -> None:
-        self._closed = True
-        with self._all_lock:
-            for conn in self._all:
-                try:
-                    conn.close()
-                except sqlite3.Error:
-                    pass
-            self._all.clear()
-        self._local = threading.local()
+        """Refuse further use. Safe while other threads are still inside the store: each of
+        them finishes the statement or transaction it is in and is refused after that."""
+        self._conns.close()
+        self._notify()
 
     def in_tx(self) -> bool:
         return self.connection().in_transaction
