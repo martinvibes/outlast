@@ -195,8 +195,8 @@ requests of the 43-char turn, first reply shape, in chars of JSON:
 
 ## Our notes (not part of the comment)
 
-- Tracked by: `tests/integration/test_stub_agent.py::test_requests_per_turn_is_four_for_a_real_message` and `tests/integration/test_stub_agent.py::test_requests_per_turn_is_three_for_a_two_word_message`.
-- Those two canaries assert 4 and 3 because the test stub answers every request, classifier requests included, with plain content. They pin the worst reply shape, not a fixed cost per turn. With a valid classifier reply the counts are 3 and 2; with the `respond` carrier they are 2 and 1. Anything in our own docs that says "OpenMinion makes four model requests per message" should say "up to four, with a model that ignores the entry and classifier contracts".
+- Tracked by: `tests/integration/test_stub_agent.py::test_requests_per_turn_depend_on_how_the_model_replies`.
+- That canary pins three reply shapes, each for a real message and for a two-word one: 4 and 3 requests when the entry reply is plain text and the classifier reply fails its schema, 3 and 2 with a valid classifier reply, 2 and 1 with the `respond` carrier. Anything in our own docs that says "OpenMinion makes four model requests per message" should say "up to four, with a model that ignores the entry and classifier contracts".
 - The earlier figure of a system prompt of about 17k characters: the entry request has two system messages, 1,257 and 16,918 characters, 18,175 together. The eight tool schemas add 26,002 on top, which the earlier figure did not count.
 - Harness file: `docs/upstream/repro/issue777_requests_per_turn.py`. Run from the project root with `uv run python docs/upstream/repro/issue777_requests_per_turn.py`. It takes about a minute. The script above is that file, byte for byte. It uses a temp `OPENMINION_HOME`; `~/.openminion` did not exist before or after the runs.
 - Related upstream items, checked 2026-12-18:

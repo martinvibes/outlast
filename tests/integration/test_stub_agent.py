@@ -88,7 +88,7 @@ def test_requests_per_turn_depend_on_how_the_model_replies(stub, shape, expected
       - a classifier reply that fails its schema adds a repair request.
 
     If this fails, OpenMinion changed what a turn costs: re-measure and update
-    WHAT_WE_LEARNED.md and docs/upstream/issue-777-evidence.md."""
+    docs/upstream/issue-777-evidence.md and UPSTREAM.md."""
     stub.script = scripted(*shape)
     with Agent(instructions="Be brief.", session_id=f"count-{time.time_ns()}") as agent:
         long_turn = agent.run(FARM_MESSAGE, timeout_seconds=60)

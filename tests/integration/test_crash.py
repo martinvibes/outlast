@@ -70,8 +70,9 @@ def test_kill_at_every_point_ends_with_one_ledger_row(tmp_path, point, hit):
 
 
 def test_sigstop_sigcont_resumes(tmp_path):
-    """A closed laptop: the process is frozen for longer than its lease, then carries on."""
-    rig = Rig(tmp_path, speed="100")  # lease 60 s = 0.6 s real; frozen for 3 s real
+    """A closed laptop: the process is frozen for a long while, then carries on where it was.
+    Nothing takes the job away meanwhile: no other worker may run on this store."""
+    rig = Rig(tmp_path, speed="100")  # frozen for 3 s real = 5 simulated minutes
     worker = rig.spawn(STEP_SLEEP="1.0")
     procs.wait_until(lambda: [s for s in rig.store.steps("k1") if s.name == "b" and s.state == "RUNNING"],
                      message="step b running")

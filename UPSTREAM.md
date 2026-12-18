@@ -13,7 +13,7 @@ All drafts were reproduced on openminion 0.1.27 (PyPI wheel, Python 3.12.16, mac
 | U5 | a2a: jobs accepted by `job_start` but still queued when the process dies are never run after a restart (the envelope is not persisted) | enhancement | `U5-queued-jobs-lost-on-restart.md` | `u5_queued_jobs_lost.py` | `test_b3_queued_jobs_lost_on_kill` | drafted, not filed |
 | U6 | a2a: no read-only message type; reading state from another agent needs a `call` with a fresh idempotency key, and each read leaves a stored row | enhancement | `U6-no-read-only-message-type.md` | `u6_reads_leave_rows.py` | none yet | drafted, not filed |
 | U7 | `Agent(output_type=Model)` sends no schema to the model. Duplicate of upstream #853; drafted as a comment there, not a new issue | question (comment) | `U7-output-type-schema-not-sent.md` | `u7_output_type_schema_not_sent.py` | `test_output_type_schema_is_never_sent_to_the_model` | drafted, not filed |
-| #777 | Evidence for existing issue #777: model requests per plain-answer turn, counted on the wire | enhancement (comment) | `issue-777-evidence.md` | `issue777_requests_per_turn.py` | `test_requests_per_turn_is_four_for_a_real_message`, `test_requests_per_turn_is_three_for_a_two_word_message` | drafted, not filed |
+| #777 | Evidence for existing issue #777: model requests per plain-answer turn, counted on the wire | enhancement (comment) | `issue-777-evidence.md` | `issue777_requests_per_turn.py` | `test_requests_per_turn_depend_on_how_the_model_replies` | drafted, not filed |
 
 Canaries for U1 to U5 are in `tests/canaries/test_a2a_jobs.py`. Canaries for U7 and #777 are in `tests/integration/test_stub_agent.py`.
 

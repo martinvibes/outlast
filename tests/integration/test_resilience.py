@@ -200,7 +200,8 @@ def test_b3_twelve_jobs_worker_killed_before_most_start(site):
     procs.wait_until(lambda: sum(site.store.count_by_state().values()) == 12 and site.ledger(),
                      timeout=20, interval=0.01, message="all twelve accepted and the first one done")
     site.office.kill()
-    assert len(site.ledger()) <= 5  # most had not started
+    never_started = site.store.count_by_state().get("ACCEPTED", 0)
+    assert never_started >= 1, "every job had started before the kill; the test would show nothing"
     site.start_office()
     for key in keys:
         site.wait_row(key, "DONE", timeout=60)
@@ -242,7 +243,8 @@ def test_b5_bystander_cli_during_long_job(make):
     bystander = a2actl_agents_list(site.office_dir / "a2a.db", stale=2)
     assert bystander.returncode == 0, bystander.stdout + bystander.stderr
     client = A2AClient(f"http://127.0.0.1:{site.port}", TOKEN, from_agent="farm.field", to_agent="farm.office")
-    assert client.watch_poll(task).failed is False
+    view = client.watch_poll(task)
+    assert view.failed is False and view.done is False  # still open: the bystander did not end it
     site.wait_row("k1", "DONE", timeout=60)
     site.assert_exactly_once("k1")
 

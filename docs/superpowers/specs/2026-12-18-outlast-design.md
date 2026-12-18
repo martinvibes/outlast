@@ -460,3 +460,19 @@ A reviewer with no part in the design read it as the builder. What changed:
 10. **The ledger's contents are defined,** and the fixtures have an author.
 11. **A second baseline was added** to the benchmark so the comparison is not a strawman.
 12. **The laptop needs a stable HTTPS address;** a quick tunnel is not enough.
+
+## 18. Changes after the final code review (2026-12-18)
+
+A second reviewer, with no part in the build, read the finished M0–M3 code. What changed in the design:
+
+1. **An effect's receipt belongs to its job.** Receipts are keyed by `(job_key, effect_key)`. With the key alone, a second job using the same effect key was handed the first job's receipt and ended `DONE` with nothing written. The store upgrades an older file on open and refuses one written by a newer layout.
+2. **A local effect cannot end the transaction it runs in.** While its function runs, SQLite refuses `COMMIT`, `ROLLBACK` and `BEGIN` on that connection (`with conn:` commits), so the write cannot land without its receipt. If the transaction is gone anyway, the job goes `DEAD` at once and is not run again. A model call after a local effect in the same step is refused, because the store's write lock is held until the step commits.
+3. **The input hash is taken after one pass through JSON,** so input with non-string keys hashes the same on both machines.
+4. **Every claim has its own name,** `<worker instance>:<claim>`, a worker instance is new at every start, and a step can only be committed at the job's current position. A step still running after a stop, or after an operator requeued its job, cannot commit over the thread that holds the job now. `lease_until` is informational: nothing times out on it.
+5. **A stored job whose workflow no longer matches goes `DEAD` with the reason** (a step it had reached is gone or renamed), instead of failing in a loop. Steps added after the ones it has reached are fine.
+6. **Errors inside the worker are retried with backoff and then rest the job as `DEAD`;** an exception that is not an `Exception` (a cancelled coroutine, `SystemExit`) counts as a failed attempt like any other.
+7. **Sender side:** a row is read again before it is handled and is taken for sending only if still queued, so a job cancelled before it was sent stays cancelled; a settled row never changes state; the first answer that never comes ends the tick; input the worker refuses is kept on the sender, since the worker stored nothing; a due time no backoff could have set counts as due; a client that speaks under another name than the outbox is refused at construction.
+8. **The A2A endpoint refuses to listen beyond loopback unless told `public=True`,** which says a tunnel or TLS proxy stands in front of it.
+9. **The benchmark report** now states the effect mode it measures, the timeouts and deadline in force, what the workload leaves out, and in words whether the hand-built stock arm matched Outlast. It also says that real work (starting a process, writing to disk) is not sped up, so every real second counts as many simulated seconds as the clock speed, in every arm.
+10. **The benchmark's default clock speed is 300, not 600.** OpenMinion's A2A layer takes its stale-heartbeat limit in whole real seconds, never less than one. At ×300 one real second is 300 simulated seconds, the limit OpenMinion ships with, so the stock arms are judged under their own default. At ×600 they were given twice that: kinder to a long job that a second process would fail, slower to learn that a job had died.
+
