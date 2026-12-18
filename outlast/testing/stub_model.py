@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -26,6 +27,18 @@ class StubReply:
 
 
 Script = Callable[[dict], StubReply]
+
+
+class QuietServer(ThreadingHTTPServer):
+    """A threading HTTP server that says nothing when a caller hangs up before the reply:
+    on a slow provider that is ordinary, and a traceback for it only hides real errors."""
+
+    daemon_threads = True
+
+    def handle_error(self, request: object, client_address: object) -> None:
+        if isinstance(sys.exc_info()[1], ConnectionError):
+            return
+        super().handle_error(request, client_address)
 
 
 def _minimal_value(schema: dict) -> Any:
@@ -90,8 +103,7 @@ class StubModel:
         self.script: Script = script or default_script
         self.requests: list[dict] = []
         self._lock = threading.Lock()
-        self._server = ThreadingHTTPServer(("127.0.0.1", port), self._handler())
-        self._server.daemon_threads = True
+        self._server = QuietServer(("127.0.0.1", port), self._handler())
         self.port = self._server.server_address[1]
         self.url = f"http://127.0.0.1:{self.port}/v1"
         self._thread: threading.Thread | None = None
