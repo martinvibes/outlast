@@ -261,3 +261,8 @@ def settings() -> dict:
         "baseline2_retries": "unlimited",
         "poll_backoff": "5 s doubling to 300 s, full jitter (same as Outlast's sender)",
     }
+
+
+def ledger_times(directory: Path) -> list[tuple[str, float]]:
+    """(business_key, clock time the row was written) per ledger row."""
+    return [(r[0], r[1]) for r in _read(directory / "ledger.db", "SELECT business_key, written_at FROM chaos_ledger")]

@@ -29,6 +29,8 @@ def test_each_arm_completes_ten_jobs_and_two_duplicates_without_faults(tmp_path,
     assert result["submissions"] == {"normal": 10, "duplicate": 2}
     assert result["counts"]["completed"] == 10, result
     assert result["provider"]["failures"] == 0 and result["provider"]["requests"] == 20  # 2 calls per job, once
+    took = result["seconds_to_record"]  # simulated seconds from the scheduled submission to the ledger row
+    assert len(took) == 10 and took == sorted(took) and 4.0 <= took[0] and took[-1] < 600.0  # 2 calls of 2-10 s
 
 
 @pytest.mark.parametrize(("arm", "wrong"), [("baseline1", 2), ("baseline2", 0), ("outlast", 0)])

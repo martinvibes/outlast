@@ -24,7 +24,7 @@ from pathlib import Path
 
 from outlast.chaos import baseline, outlast_arm, workload
 from outlast.chaos.common import POOL
-from outlast.chaos.faults import Schedule
+from outlast.chaos.faults import Schedule, build_schedule
 from outlast.chaos.flaky_provider import FlakyProvider
 from outlast.chaos.oracle import Oracle, merge_beliefs, summarize
 from outlast.chaos.partition import Partition
@@ -192,6 +192,11 @@ def run_arm(arm: str, schedule: Schedule, out_dir: Path, *, speed: float = 600.0
         oracle.submitted(job.business_key, input_sha256(workload.METHOD, job.input))
     classified = oracle.classify(module.ledger_rows(directory), merge_beliefs(module.beliefs(directory)))
     counts = summarize(classified)
+    due = {}
+    for job in schedule.jobs:
+        due[job.business_key] = min(job.at, due.get(job.business_key, job.at))
+    took = sorted(round(max(0.0, written - stage.t0 - due[key]), 1)
+                  for key, written in module.ledger_times(directory) if classified.get(key) == "completed")
     result = {
         "arm": arm,
         "seed": schedule.seed,
@@ -215,6 +220,13 @@ def run_arm(arm: str, schedule: Schedule, out_dir: Path, *, speed: float = 600.0
             **baseline.settings(),
         },
         "not_completed": {key: kind for key, kind in sorted(classified.items()) if kind != "completed"},
+        "seconds_to_record": took,
     }
     (directory / "result.json").write_text(json.dumps(result, indent=2))
     return result
+
+
+def run_one(arm: str, seed: int, *, jobs: int, duration: float, out_dir: str, **options) -> dict:
+    """One arm against the schedule of one seed. Runs in a process of its own."""
+    schedule = build_schedule(seed, jobs=jobs, duration=duration)
+    return run_arm(arm, schedule, Path(out_dir) / f"seed-{seed}", **options)

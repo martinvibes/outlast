@@ -90,3 +90,8 @@ def beliefs(directory: Path) -> list[tuple[str, str, str, str]]:
 
 def ledger_rows(directory: Path) -> list[tuple[str, str]]:
     return [(r[0], r[1]) for r in _read(directory / "jobs.db", "SELECT business_key, input_sha256 FROM chaos_ledger")]
+
+
+def ledger_times(directory: Path) -> list[tuple[str, float]]:
+    """(business_key, clock time the row was written) per ledger row."""
+    return [(r[0], r[1]) for r in _read(directory / "jobs.db", "SELECT business_key, written_at FROM chaos_ledger")]
