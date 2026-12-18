@@ -11,7 +11,7 @@ import pytest
 from openminion import Agent, ProviderError
 from pydantic import BaseModel
 
-from outlast.testing.stub_model import StubReply
+from outlast.testing.stub_model import StubReply, request_kind
 
 
 class Echo(BaseModel):
@@ -44,24 +44,65 @@ def _purposes(result) -> dict[str, int]:
     return {k: v for k, v in counts.items() if v}
 
 
+FRESHNESS = {"domain": "general", "time_sensitive": False, "needs_live_data": False,
+             "needs_sources": False, "needs_exact_date": False, "answer_mode": "local_only"}
+
+
+def scripted(entry: str, classifier: str):
+    """A model that answers the entry request with plain text or with OpenMinion's
+    respond(answer, freshness) call, and the freshness classifier with plain text (which
+    fails its schema) or a valid call."""
+
+    def script(body: dict) -> StubReply:
+        kind = request_kind(body)
+        if kind == "fact_extraction":
+            return StubReply(tool_arguments={"items": []})
+        if kind == "entry" and entry == "respond":
+            return StubReply(tool_name="respond", tool_arguments={"answer": "hi", "freshness": FRESHNESS})
+        if kind == "freshness_classify" and classifier == "valid":
+            return StubReply(tool_arguments={**FRESHNESS, "confidence": 0.9})
+        return StubReply(content="hi")
+
+    return script
+
+
+# (entry reply, classifier reply) -> requests for a one-line report, and for a two-word message
+REQUESTS_PER_TURN = {
+    ("plain", "plain"): (4, 3),
+    ("plain", "valid"): (3, 2),
+    ("respond", "valid"): (2, 1),
+}
+
+
 @pytest.mark.canary
-def test_requests_per_turn_is_four_for_a_real_message(stub):
-    """Finding B6. One turn with a one-line farm report costs four model requests:
-    the answer, a memory-candidate pass and two freshness checks.
+@pytest.mark.parametrize(("shape", "expected"), list(REQUESTS_PER_TURN.items()),
+                         ids=["plain_text_replies", "valid_classifier_reply", "respond_call"])
+def test_requests_per_turn_depend_on_how_the_model_replies(stub, shape, expected):
+    """Finding B6 (upstream #777). One plain-answer turn costs between one and four model
+    requests on 0.1.27, and the model's own replies decide which:
+
+      - a message of 8 characters or more adds an automatic fact-extraction request
+        (counted as `reflect`; off with brain.auto_fact_extraction.enabled=false);
+      - an entry reply without the respond(answer, freshness) call adds a freshness
+        classifier request;
+      - a classifier reply that fails its schema adds a repair request.
+
     If this fails, OpenMinion changed what a turn costs: re-measure and update
     WHAT_WE_LEARNED.md and docs/upstream/issue-777-evidence.md."""
-    stub.script = lambda body: StubReply(content='{"word": "hi"}')
-    result = _turn("count", FARM_MESSAGE)
-    assert len(stub.requests) == 4
-    assert _purposes(result) == {"entry": 1, "reflect": 1, "freshness_classify": 2}
+    stub.script = scripted(*shape)
+    with Agent(instructions="Be brief.", session_id=f"count-{time.time_ns()}") as agent:
+        long_turn = agent.run(FARM_MESSAGE, timeout_seconds=60)
+    long_kinds = [request_kind(r) for r in stub.requests]
+    stub.requests.clear()
+    with Agent(instructions="Be brief.", session_id=f"count-{time.time_ns()}") as agent:
+        short_turn = agent.run("say hi", timeout_seconds=60)
+    short_kinds = [request_kind(r) for r in stub.requests]
 
-
-@pytest.mark.canary
-def test_requests_per_turn_is_three_for_a_two_word_message(stub):
-    stub.script = lambda body: StubReply(content='{"word": "hi"}')
-    result = _turn("count3", "say hi")
-    assert len(stub.requests) == 3
-    assert _purposes(result) == {"entry": 1, "freshness_classify": 2}
+    assert (len(long_kinds), len(short_kinds)) == expected
+    assert long_kinds[:2] == ["fact_extraction", "entry"] and short_kinds[0] == "entry"
+    assert sum(_purposes(long_turn).values()) == expected[0]  # OpenMinion's own count agrees
+    assert sum(_purposes(short_turn).values()) == expected[1]
+    assert _purposes(long_turn).get("reflect") == 1 and "reflect" not in _purposes(short_turn)
 
 
 class Unusual(BaseModel):

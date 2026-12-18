@@ -20,7 +20,8 @@ from typing import Any
 class StubReply:
     status: int = 200
     content: str | None = None
-    tool_arguments: dict | None = None
+    tool_arguments: dict | None = None  # reply with a tool call instead of text
+    tool_name: str | None = None        # which tool; default: the one the request forces
     delay: float = 0.0
 
 
@@ -58,6 +59,18 @@ def _forced_tool(body: dict) -> dict | None:
         if fn.get("name") == name:
             return fn
     return None
+
+
+def request_kind(body: dict) -> str:
+    """Which of OpenMinion 0.1.27's own requests this is, told from what is on the wire:
+    "entry" (the answer), "freshness_classify", or "fact_extraction"."""
+    if body.get("tool_choice") == "auto":
+        return "entry"
+    system = " ".join(
+        m.get("content") or "" for m in body.get("messages") or []
+        if m.get("role") == "system" and isinstance(m.get("content"), str)
+    )
+    return "freshness_classify" if "freshness-routing classifier" in system else "fact_extraction"
 
 
 def default_script(body: dict) -> StubReply:
@@ -194,7 +207,7 @@ def _message(body: dict, reply: StubReply) -> dict:
                     "id": "call_stub_1",
                     "type": "function",
                     "function": {
-                        "name": fn.get("name", "submit_output"),
+                        "name": reply.tool_name or fn.get("name", "submit_output"),
                         "arguments": json.dumps(reply.tool_arguments),
                     },
                 }

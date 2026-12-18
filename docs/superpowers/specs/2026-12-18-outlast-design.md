@@ -17,7 +17,7 @@ OpenMinion agents cannot do that today. Verified on `openminion==0.1.27` and on 
 | B3 | Jobs still waiting for a free worker when the process dies are lost. 4 of 12 never started. | case 5 |
 | B4 | Starting a job with a key already used, but with different data or from a different sender, returns the old job as if it were the new one. Direct calls reject this; jobs do not. | cases 1 and 2 |
 | B5 | A healthy job running longer than 300 s is marked failed, and its finished result thrown away, when any second process opens the same store. `a2actl agents list` is enough. | `cli_kills_job.py` |
-| B6 | One trivial `Agent.run` makes 4 model requests (answer, reflect, two freshness checks). | throwaway spike, counted at a stub server |
+| B6 | One plain-answer `Agent.run` makes 1 to 4 model requests, and the model's own replies decide which: an automatic fact-extraction request for messages of 8 characters or more, a freshness classifier request when the answer does not use the `respond` call, and a repair request when the classifier's reply fails its schema. (Corrected 2026-12-18: the first count of a flat 4 came from a stub that answered everything with plain text, the worst case.) | canary `test_requests_per_turn_depend_on_how_the_model_replies`; upstream #777 |
 
 The maintainers fixed B1/B4-style problems for direct calls in PRs #662 and #670 and scoped those PRs to direct calls only. No issue reports them for jobs. Their own guide (`docs/building-agentic-applications.md`) says a stopped turn is not resurrected and that the application must own its workflow state.
 
