@@ -77,6 +77,15 @@ class Duo:
                                      f"wanted {states}; worker job: {self.bench.store.get(key)}")
             time.sleep(0.01)
 
+    def wait_finals(self, count: int, timeout: float = 10.0) -> list:
+        """The final callback fires just after the outbox row settles, on the deliverer's
+        thread. Wait for `count` of them before reading the list."""
+        deadline = time.monotonic() + timeout
+        while len(self.finals) < count:
+            assert time.monotonic() < deadline, f"{len(self.finals)} final callbacks, wanted {count}"
+            time.sleep(0.01)
+        return sorted(self.finals)
+
     def a2a_open_jobs(self) -> list:
         return self.endpoint.runtime.list_jobs({"states": ["PENDING", "RUNNING"], "limit": 500})
 

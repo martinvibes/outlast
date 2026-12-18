@@ -22,7 +22,7 @@ from outlast.hashing import input_sha256
 from outlast.outbox import Outbox
 from outlast.store import JobStore
 from outlast.testing import crash, procs
-from tests.integration.bystander import a2actl_agents_list
+from outlast.testing.bystander import a2actl_agents_list
 
 pytestmark = pytest.mark.slow
 
@@ -239,7 +239,8 @@ def test_b5_bystander_cli_during_long_job(make):
     site.submit("k1")
     task = procs.wait_until(lambda: (row := site.row("k1")) and row.watch_task, message="live view open")
     time.sleep(3.0)  # the A2A watch job is now older than the stale limit
-    assert a2actl_agents_list(site.office_dir, stale=2).returncode == 0
+    bystander = a2actl_agents_list(site.office_dir / "a2a.db", stale=2)
+    assert bystander.returncode == 0, bystander.stdout + bystander.stderr
     client = A2AClient(f"http://127.0.0.1:{site.port}", TOKEN, from_agent="farm.field", to_agent="farm.office")
     assert client.watch_poll(task).failed is False
     site.wait_row("k1", "DONE", timeout=60)

@@ -47,12 +47,19 @@ class JobService:
             reply["job_key"] = job_key
         return reply
 
+    def _snapshot(self, job_key: str) -> dict | None:
+        """The store's wire snapshot plus `fraction`: how much of the workflow is finished."""
+        snapshot = self.store.snapshot(job_key)
+        if snapshot is not None:
+            snapshot["fraction"] = self.progress_of(snapshot)
+        return snapshot
+
     def _look(self, params: Any, from_agent: str) -> tuple[dict | None, dict | None]:
         """(snapshot, None) for the caller's own job, else (None, early reply)."""
         if not isinstance(params, dict) or not isinstance(params.get("job_key"), str):
             return None, self._refused("bad_request")
         job_key = params["job_key"]
-        snapshot = self.store.snapshot(job_key)
+        snapshot = self._snapshot(job_key)
         if snapshot is None:
             return None, {"state": "UNKNOWN", "job_key": job_key}
         claimed = params.get("input_sha256")
@@ -84,7 +91,7 @@ class JobService:
                 accepted = self.store.accept(job_key, from_agent, method, payload)
             except (KeyError, TypeError, ValueError):
                 return self._refused("bad_request", job_key)
-            snapshot = self.store.snapshot(accepted.job.job_key)
+            snapshot = self._snapshot(accepted.job.job_key)
             assert snapshot is not None
             if accepted.conflict:
                 return self._conflict(snapshot)
@@ -107,7 +114,7 @@ class JobService:
             if snapshot is None:
                 return early  # type: ignore[return-value]
             self.store.cancel(snapshot["job_key"])
-            return self.store.snapshot(snapshot["job_key"])  # type: ignore[return-value]
+            return self._snapshot(snapshot["job_key"])  # type: ignore[return-value]
         except Exception as exc:
             return self._error(exc, params.get("job_key") if isinstance(params, dict) else None)
 
@@ -160,7 +167,10 @@ class JobService:
                         self._watching.pop(job_key, None)
 
     def progress_of(self, snapshot: dict) -> float:
-        """Fraction of the workflow's steps finished, for the live view."""
+        """Fraction of the workflow's steps finished: the same number in status replies and
+        in the live view."""
+        if snapshot["state"] == "DONE":
+            return 1.0
         registry = getattr(self.worker, "registry", None)
         flow = registry.get(snapshot["method"]) if registry is not None else None
         total = len(flow.steps) if flow is not None else max(snapshot["cursor"] + 1, 1)

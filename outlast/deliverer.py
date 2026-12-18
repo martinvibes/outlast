@@ -237,7 +237,7 @@ class Deliverer:
             delay = self.poll_backoff.delay(polls + 1, self._rng)
         fields: dict[str, Any] = {
             "state": mapped, "worker_state": str(state), "cursor": reply.get("cursor"),
-            "step": reply.get("step"), "progress": reply.get("progress"),
+            "step": reply.get("step"), "progress": reply.get("fraction"),
             "error_json": json.dumps(reply["error"]) if reply.get("error") is not None else None,
             "polls": polls, "failures": 0, "last_error": None, "next_at": now + delay,
             "input_json": None,  # accepted: the text is not kept on this machine any longer
@@ -245,6 +245,8 @@ class Deliverer:
         if mapped not in (PARKED, DEAD, MISSING):
             fields["attention_notified"] = None  # so parking or dying again is reported again
         self.outbox.update(row.job_key, **fields)
+        if reply.get("step") and (reply.get("step"), reply.get("fraction")) != (row.step, row.progress):
+            self._tell_progress(row.job_key, reply["step"], reply.get("fraction"))
         if (self.live_view and state == "RUNNING" and row.watch_task is None
                 and reply.get("watch_end") != "superseded"):
             self._open_watch(row)
@@ -332,13 +334,20 @@ class Deliverer:
             if view.failed or view.done:
                 self._drop_watch(row)
                 continue
-            if (view.step, view.progress) != (row.step, row.progress):
+            # An empty step means the worker has not filled the view in yet.
+            if view.step and (view.step, view.progress) != (row.step, row.progress):
                 self.outbox.update(row.job_key, step=view.step, progress=view.progress)
-                if self.on_progress is not None:
-                    try:
-                        self.on_progress(row.job_key, view.step, view.progress)
-                    except Exception:
-                        log.exception("on_progress failed for %s", row.job_key)
+                self._tell_progress(row.job_key, view.step, view.progress)
+
+    def _tell_progress(self, job_key: str, step: str, fraction: float | None) -> None:
+        """Best effort and not durable: called when a status reply or the view shows a step
+        or fraction this outbox had not recorded."""
+        if self.on_progress is None:
+            return
+        try:
+            self.on_progress(job_key, step, fraction)
+        except Exception:
+            log.exception("on_progress failed for %s", job_key)
 
     # ---- failures and outages ------------------------------------------------------------
 

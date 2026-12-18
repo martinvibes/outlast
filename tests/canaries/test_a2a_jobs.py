@@ -7,7 +7,6 @@ Reproduced on openminion==0.1.27 over real HTTP with real process kills.
 
 from __future__ import annotations
 
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -18,6 +17,7 @@ from openminion.modules.a2a.models import Envelope
 from openminion.modules.a2a.transport import HTTPTransport
 
 from outlast.testing import procs
+from outlast.testing.bystander import a2actl_agents_list
 
 pytestmark = [pytest.mark.canary, pytest.mark.slow]
 
@@ -130,22 +130,12 @@ def test_b5_read_only_cli_fails_a_live_job_and_discards_its_result(tmp_path):
     """Outlast workaround: a heartbeat keeper thread refreshes heartbeat_at on open A2A
     jobs, and A2A jobs carry only the optional live view, never the work itself."""
     office = Office(tmp_path, "b5", stale=3)
-    config = tmp_path / "cfg.yaml"
-    config.write_text(
-        "version: 1\n"
-        "storage:\n"
-        f"  state: {{backend: sqlite, path: {office.db}}}\n"
-        f"  audit: {{backend: sqlite_rotated, root: {tmp_path / 'audit'}}}\n"
-        f"artifacts: {{root: {tmp_path / 'art'}}}\n"
-        "recovery: {stale_heartbeat_sec: 3}\n"
-    )
     task = office.transport.job_start(envelope({"sold": 20, "sleep": 8}))
     time.sleep(4.5)
     assert office.transport.job_status(task).state == "RUNNING"
 
-    a2actl = str(Path(sys.executable).parent / "a2actl")
-    listed = subprocess.run([a2actl, "--config", str(config), "agents", "list"], capture_output=True, text=True)
-    assert listed.returncode == 0
+    listed = a2actl_agents_list(Path(office.db), stale=3, work_dir=tmp_path)
+    assert listed.returncode == 0, listed.stdout + listed.stderr
 
     job = office.transport.job_status(task)
     assert job.state == "FAILED"

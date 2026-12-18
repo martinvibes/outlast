@@ -317,9 +317,11 @@ def test_status_keys_are_fresh_every_time(rig):
     assert len(keys) == 3 and len(set(keys)) == 3 and all(k.startswith("k1~q") for k in keys)
 
 
-def watching(tmp_path) -> Rig:
+def watching(tmp_path, view: WatchView | None = None) -> Rig:
     """A rig whose job k1 is RUNNING on the worker with a live view open."""
-    rig = Rig(tmp_path, worker=WatchingWorker(), live_view=True)
+    worker = WatchingWorker()
+    worker.view = view or worker.view
+    rig = Rig(tmp_path, worker=worker, live_view=True)
     rig.progress = []
     rig.deliverer.on_progress = lambda key, step, fraction: rig.progress.append((key, step, fraction))
     rig.outbox.submit("k1", "ledger.ingest", {"text": "12 birds die"})
@@ -401,4 +403,45 @@ def test_a_failed_view_is_dropped_and_polling_finishes_the_job(tmp_path):
     rig.worker.jobs["k1"].update(state="DONE", result=1)
     rig.step(400)
     assert rig.row().state == "DONE"
+    rig.outbox.close()
+
+
+def test_progress_is_reported_from_status_polls_when_the_view_is_off(tmp_path):
+    rig = Rig(tmp_path)
+    progress: list = []
+    rig.deliverer.on_progress = lambda key, step, fraction: progress.append((key, step, fraction))
+    rig.outbox.submit("k1", "ledger.ingest", {"text": "12 birds die"})
+    rig.step()
+    rig.worker.jobs["k1"].update(state="RUNNING", step="read", fraction=0.0)
+    rig.step(400)
+    rig.step(400)
+    assert progress == [("k1", "read", 0.0)]
+    rig.worker.jobs["k1"].update(step="commit", fraction=0.5)
+    rig.step(400)
+    assert progress == [("k1", "read", 0.0), ("k1", "commit", 0.5)]
+    rig.outbox.close()
+
+
+def test_progress_is_reported_once_whichever_source_learns_it_first(tmp_path):
+    rig = Rig(tmp_path, worker=WatchingWorker(), live_view=True)
+    progress: list = []
+    rig.deliverer.on_progress = lambda key, step, fraction: progress.append((key, step, fraction))
+    rig.outbox.submit("k1", "ledger.ingest", {"text": "12 birds die"})
+    rig.step()
+    rig.worker.jobs["k1"].update(state="RUNNING", step="read", fraction=0.5)  # the view says the same
+    for _ in range(6):
+        rig.step(400)  # a status poll each time, and view fetches in between
+        for _ in range(10):
+            rig.step()
+            time.sleep(0.002)
+    assert progress == [("k1", "read", 0.5)]
+    rig.outbox.close()
+
+
+def test_a_view_that_has_no_step_yet_reports_nothing(tmp_path):
+    rig = watching(tmp_path, WatchView(done=False, failed=False, step="", progress=0.0, reply=None))
+    for _ in range(20):
+        rig.step()
+        time.sleep(0.002)
+    assert rig.progress == []
     rig.outbox.close()

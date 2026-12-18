@@ -206,3 +206,31 @@ def test_store_failure_is_an_error_reply_not_an_exception(service, bench):
         reply = call()
         assert reply["state"] == "ERROR" and reply["retryable"] is True
         assert reply["error_type"] == "ProgrammingError"
+
+
+def test_replies_carry_the_fraction_of_the_workflow_finished(bench):
+    """Status replies and the live view must describe progress the same way."""
+    gate = threading.Event()
+
+    @workflow("wf", registry=bench.registry)
+    class Flow:
+        @step
+        def one(ctx):
+            return 1
+
+        @step
+        def two(ctx):
+            gate.wait(5)
+            return 2
+
+    service = JobService(bench.store, bench.start())
+    assert service.submit(req(), "field")["fraction"] == 0.0
+    deadline = time.monotonic() + 5
+    while (reply := service.status(ref(), "field"))["step"] != "two":
+        assert time.monotonic() < deadline, reply
+        time.sleep(0.005)
+    assert reply["fraction"] == 0.5
+    gate.set()
+    bench.wait("k1", "DONE")
+    assert service.status(ref(), "field")["fraction"] == 1.0
+    assert service.cancel(ref(), "field")["fraction"] == 1.0

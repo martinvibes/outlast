@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from tests.integration.bystander import a2actl_agents_list
+from outlast.testing.bystander import a2actl_agents_list
 from tests.integration.duo import Duo
 
 
@@ -44,11 +44,14 @@ def test_watch_reports_step_and_progress_while_running(make):
     while not [p for p in duo.progress if p[1] == "read"] and time.monotonic() < deadline:
         time.sleep(0.02)
     assert ("k1", "read", 0.0) in duo.progress
-    assert duo.outbox.get("k1").watch_task is not None
+    deadline = time.monotonic() + 10  # the watch is opened just after the first report
+    while duo.outbox.get("k1").watch_task is None:
+        assert time.monotonic() < deadline, "the sender never opened a watch"
+        time.sleep(0.02)
     duo.gate.set()
     row = duo.wait_outbox("k1", "DONE")
     assert row.result == 1 and row.watch_task is None
-    assert duo.finals == [("k1", "DONE", 1)]
+    assert duo.wait_finals(1) == [("k1", "DONE", 1)]
 
 
 @pytest.mark.slow
@@ -59,7 +62,8 @@ def test_bystander_does_not_kill_watch_or_job(make):
     duo.submit("k1")
     watch = open_watch_older_than_stale_limit(duo)
     assert watch.state == "RUNNING" and watch.current_step == "read"
-    assert a2actl_agents_list(duo.tmp_path, stale=3).returncode == 0
+    bystander = a2actl_agents_list(duo.tmp_path / "a2a.db", stale=3)
+    assert bystander.returncode == 0, bystander.stdout + bystander.stderr
     assert duo.client.watch_poll(watch.task_id).failed is False
     assert [j.task_id for j in duo.a2a_open_jobs()] == [watch.task_id]
     row = duo.wait_outbox("k1", "DONE", timeout=20)
@@ -74,11 +78,12 @@ def test_watch_killed_by_bystander_falls_back_to_status_poll(make):
     duo = make(speed=1, live_view=True, stale=3, heartbeat_interval=10_000, step_seconds=12.0)
     duo.submit("k1")
     watch = open_watch_older_than_stale_limit(duo)
-    assert a2actl_agents_list(duo.tmp_path, stale=3).returncode == 0
+    bystander = a2actl_agents_list(duo.tmp_path / "a2a.db", stale=3)
+    assert bystander.returncode == 0, bystander.stdout + bystander.stderr
     assert duo.client.watch_poll(watch.task_id).failed is True
     row = duo.wait_outbox("k1", "DONE", timeout=25)
     assert row.result == 1 and duo.bench.ledger() == [("k1", "12 birds die")]
-    assert duo.finals == [("k1", "DONE", 1)]
+    assert duo.wait_finals(1) == [("k1", "DONE", 1)]
 
 
 def test_open_watches_bounded_by_pool(make):
@@ -105,6 +110,6 @@ def test_results_identical_with_view_off(make):
             duo.submit(f"k{i}", text=f"report {i}")
         rows = [duo.wait_outbox(f"k{i}", "DONE") for i in range(6)]
         outcomes[view] = ([(r.job_key, r.state, r.result) for r in rows], sorted(duo.bench.ledger()),
-                          sorted(duo.finals))
+                          duo.wait_finals(6))
         assert all(r.watch_task is None for r in rows)
     assert outcomes[True] == outcomes[False]

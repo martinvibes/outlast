@@ -189,3 +189,53 @@ def test_watch_start_failures_are_always_watch_failed(rig):
         rig.client.transport = Refusing(code)
         with pytest.raises(WatchFailed):
             rig.client.watch_start("k1~w1", {"job_key": "k1"})
+
+
+def test_many_requests_leave_no_open_files_behind(rig):
+    """Status polls arrive for as long as a job lives. Each must cost nothing that stays."""
+    import os
+
+    rig.client.call("outlast.submit", "tg:1:1~s1", req())
+    rig.bench.wait("tg:1:1", "DONE")
+    for i in range(20):
+        rig.client.call("outlast.status", f"tg:1:1~qwarm{i}", ref())
+    before = len(os.listdir("/dev/fd"))
+    for i in range(200):
+        assert rig.client.call("outlast.status", f"tg:1:1~q{i}", ref())["state"] == "DONE"
+    assert len(os.listdir("/dev/fd")) - before <= 6
+
+
+def test_oversized_a2a_state_is_started_afresh(tmp_path):
+    """OpenMinion never prunes its idempotency records, and every status poll adds one. The
+    A2A state file holds nothing Outlast needs after a restart, so past a size limit the
+    endpoint starts with a new one. Jobs live in the job store and are untouched."""
+    first = Rig(tmp_path)
+    first.client.call("outlast.submit", "tg:1:1~s1", req())
+    first.bench.wait("tg:1:1", "DONE")
+    first.endpoint.stop()
+    a2a_db = tmp_path / "a2a.db"
+    size_before = a2a_db.stat().st_size
+    assert size_before > 0
+
+    endpoint = A2AWorkerEndpoint(
+        first.service, agent_id="farm.office", a2a_db=a2a_db, token=TOKEN, port=0,
+        max_state_bytes=size_before - 1,
+    )
+    endpoint.start()
+    try:
+        assert endpoint.state_rotations == 1
+        client = A2AClient(f"http://127.0.0.1:{endpoint.port}", TOKEN, from_agent="farm.field",
+                           to_agent="farm.office", timeout_ms=5000)
+        again = client.call("outlast.submit", "tg:1:1~s1", req())  # replayed after the rotation
+        assert again["state"] == "DONE"
+        assert first.kinds().count("accepted") == 1 and "duplicate_submit" in first.kinds()
+    finally:
+        endpoint.stop()
+        first.bench.close()
+
+    keeps = A2AWorkerEndpoint(first.service, agent_id="farm.office", a2a_db=a2a_db, token=TOKEN, port=0)
+    keeps.start()
+    try:
+        assert keeps.state_rotations == 0  # under the default limit the file is kept
+    finally:
+        keeps.stop()

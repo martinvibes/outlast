@@ -85,8 +85,14 @@ class A2AWorkerEndpoint:
         watch_max_seconds: float = 120.0,
         heartbeat_interval: float = 5.0,
         stale_heartbeat_sec: int = 300,
+        max_state_bytes: int = 64 * 1024 * 1024,
     ) -> None:
-        """heartbeat_interval is in real seconds, like A2A's own stale limit."""
+        """heartbeat_interval is in real seconds, like A2A's own stale limit.
+
+        OpenMinion 0.1.27 never prunes its idempotency records and every status poll adds
+        one. Nothing in the A2A state file is needed after a restart (jobs live in the job
+        store, and a replayed submit is a no-op there), so when the file is larger than
+        max_state_bytes at start it is replaced with a new one."""
         if not token or not token.strip():
             raise ValueError("the A2A endpoint requires a non-empty token")
         self.service = service
@@ -98,6 +104,8 @@ class A2AWorkerEndpoint:
         self.watch_max_seconds = watch_max_seconds
         self.heartbeat_interval = heartbeat_interval
         self.stale_heartbeat_sec = stale_heartbeat_sec
+        self.max_state_bytes = max_state_bytes
+        self.state_rotations = 0
         self.runtime: A2ARuntime | None = None
         self._server: A2AHTTPServer | None = None
         self._stop = threading.Event()
@@ -105,6 +113,7 @@ class A2AWorkerEndpoint:
 
     def start(self) -> None:
         self.a2a_db.parent.mkdir(parents=True, exist_ok=True)
+        self._rotate_state_if_oversized()
         self.runtime = A2ARuntime(
             state_store=SQLiteStateStore(str(self.a2a_db)),
             audit_store=_BoundedAudit(),  # type: ignore[arg-type]
@@ -122,6 +131,16 @@ class A2AWorkerEndpoint:
         ]
         for thread in self._threads:
             thread.start()
+
+    def _rotate_state_if_oversized(self) -> None:
+        files = [self.a2a_db] + [self.a2a_db.with_name(self.a2a_db.name + tail) for tail in ("-wal", "-shm")]
+        size = sum(f.stat().st_size for f in files if f.exists())
+        if size <= self.max_state_bytes:
+            return
+        log.warning("A2A state file is %d bytes (limit %d): starting a new one", size, self.max_state_bytes)
+        for f in files:
+            f.unlink(missing_ok=True)
+        self.state_rotations += 1
 
     def stop(self) -> None:
         self._stop.set()
@@ -184,8 +203,8 @@ class A2AWorkerEndpoint:
                     patch: dict[str, Any] = {"heartbeat_at": now, "updated_at": now}
                     job_key = job.idempotency_key.rsplit("~w", 1)[0]
                     snapshot = self.service.store.snapshot(job_key)
-                    if snapshot is not None:
-                        patch["current_step"] = snapshot["step"] or snapshot["state"]
+                    if snapshot is not None and snapshot["step"]:
+                        patch["current_step"] = snapshot["step"]
                         patch["progress"] = self.service.progress_of(snapshot)
                     runtime.state_store.update_job(job.task_id, patch)
             except Exception:
