@@ -28,6 +28,7 @@ From [relay.jsonl](live-portal/pilot/relay.jsonl): one line per request, with no
 - **Every answer request was answered.** Each was 43,819 to 52,267 bytes, nearly all of it OpenMinion's own system text and tool definitions ([live-groq.md](live-groq.md) has the breakdown).
 - **Every follow-up request failed.** When an answer does not arrive through OpenMinion's `respond` tool call, OpenMinion 0.1.27 sends a second request that forces a call of `submit_output`, to classify how fresh the answer needs to be (upstream #635; #718 reports the same request refused by Groq). No setting turns it off. The Portal answered each one with HTTP 502. Nine of the ten replies were 203 bytes long and one was 179 bytes, and the notes OpenMinion kept give two reasons in the same proportion: `Model tool arguments do not match the advertised schema.` and `Model response did not contain the required tool call.` ([classifier_notes.json](live-portal/pilot/classifier_notes.json)). OpenMinion carries on without the classification, so the turn is not lost. The cost is one request of the plan's allowance and 45 to 75 seconds, on every turn, for nothing. The request OpenMinion builds is in [classify_request.json](live-portal/probe/classify_request.json).
 - **The refusal is the Portal checking the model's tool arguments, and it does not say what was wrong.** Sent again by hand on 2026-12-19 at 01:05 UTC, the same request was refused after 49.5 seconds with `{"error":{"message":"Model tool arguments do not match the advertised schema.","type":"server_error","param":"choices[0].message.tool_calls[0].function.arguments","code":"model_tool_contract_violation"}}` ([record](live-portal/probe/classify_reply_502.json)). It is 203 bytes long, as nine of the pilot's ten were. The reply names no argument and does not hold what the model wrote, so a client cannot repair it. A forced tool call of our own with one string field was answered in 25.6 seconds with a proper call ([record](live-portal/probe/small_reply_200.json)). So forced tool calls work on the Portal. What fails is what `oss-20b` writes for the schema of this one request.
+- **Which part of the schema the model gets wrong is still open.** Three variants of the request, changed only in the schema (the two enums written in place, the enums as plain strings, any object accepted), were sent between 01:08 and 01:23 UTC. All three timed out after 437.6 to 441.5 seconds, in the disruption described below, and told us nothing ([schema-variants](live-portal/probe/schema-variants/)).
 - **Three of the 13 answers were HTTP 200 and still no answer.** OpenMinion raised `EMPTY_PROVIDER_RESPONSE: Provider returned no usable entry response after configured retries`.
 
 ### The Portal's own count of the same time
@@ -92,9 +93,30 @@ Started 2026-12-18 23:42 UTC from commit `636a97c` (the pilot's code, with reque
 
 That is a fault that passes, and four attempts in 46 seconds is not a fair try at waiting it out: by default a turn may be tried 60 times, with waits that grow to five minutes.
 
+## The 30 farm messages: first run, stopped
+
+Started 2026-12-19 00:41 UTC from commit `4afe5a1` and stopped by hand at 01:29 UTC, in the Portal's disruption. From [relay.jsonl](live-portal/accuracy-first-stopped/relay.jsonl) and [rows.jsonl](live-portal/accuracy-first-stopped/rows.jsonl):
+
+| Request | Ended | HTTP 200 | HTTP 504 | Seconds |
+| --- | ---: | ---: | ---: | --- |
+| The turn's answer | 6 | 1 | 5 | 139.0 answered; 437.3 to 439.2 timed out |
+| OpenMinion's follow-up classification | 1 | 0 | 1 | 437.1 |
+
+- **One answer came in 47 minutes, and it was a right reading that our reader refused.** For `12 birds die for pen 3, we use 4 bag feed, sell 20 crate 4800 each` the model wrote `{"events":[{"kind":"mortality","pen":3,"count":12},{"kind":"feeding","pen":null,"count":4},{"kind":"selling","crate":20,"price_per_crate":4800}]}` ([portal_readings.json](../../tests/examples/portal_readings.json)). Every number is right. Two kinds and two field names are the model's own, `feeding`, `selling`, `crate` and `price_per_crate`, and the bags of feed stand under `count`.
+- **That is a fault in our prompt.** The agent's instructions list the five kinds and their fields, and OpenMinion sends them inside its own system text, which is most of a request of 43,879 bytes. The message, the last thing the model reads, said only `{"events": [{"kind": ..., ...}]}`. The one event that came out in our names is the one the instructions gave as their example. By our oversight that example was also the answer to this message's first event.
+- **The reader did what it should.** It refused the reading and did not guess which field a number belongs to: in a ledger that is the whole question (`test_a_reading_in_kinds_and_field_names_of_the_models_own_is_refused_not_guessed_at`). The turn was lost, the other three tries timed out, and the row says `no_answer`. The second message had two timeouts when the run was stopped.
+
+Changed in commit `97959fe`, each with a test:
+
+- The message ends with every kind and its fields, after the report (`test_the_message_names_every_kind_and_field_after_the_report`).
+- The example in the instructions is one that no fixture states (`test_no_example_a_reader_is_shown_is_the_reading_of_a_fixture`).
+- A message that got no answer is read again by a later run of the same command, so that an outage is not scored as the reader's, and `--tries` sets the tries in one run (`test_a_message_that_got_no_answer_is_read_again_by_a_later_run`).
+
+The run was started again from that commit, into a new folder. Each pass waits until the brief run beside it has seen an answer within the last 20 minutes, so that the outage is waited out and not measured.
+
 ## Runs with the changed code
 
-Started 2026-12-19 00:41 UTC from commit `4afe5a1`: six briefs on `oss-20b`, four on `gemma4`, and the 30 farm messages. They were not finished when this page was written. Nothing about them is claimed here.
+Six briefs on `oss-20b`, started 2026-12-19 00:41 UTC from commit `4afe5a1`; one brief on `gemma4` with room to wait (a turn may be tried 16 times), started 01:11 UTC; and the 30 farm messages from commit `97959fe`. They were not finished when this page was written. Nothing about them is claimed here.
 
 ## What this does and does not show
 

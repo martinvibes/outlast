@@ -15,7 +15,7 @@
 | Farmhand: office workflow, ledger, demo with a kill | Built, tested; the demo runs in CI | `make demo`, [tests/examples](tests/examples) |
 | Findings about OpenMinion 0.1.27 | Eight reports and two notes of evidence for existing issues drafted, each with a reproduction and a canary | [WHAT_WE_LEARNED.md](WHAT_WE_LEARNED.md), [BUILDING_BLOCKS_TESTED.md](BUILDING_BLOCKS_TESTED.md), [UPSTREAM.md](UPSTREAM.md) |
 | Live runs: Groq | Tried. Groq's free plan refused all 57 requests as too large; the measurement cannot run there | [docs/results/live-groq.md](docs/results/live-groq.md) |
-| Live runs: Cortensor Portal | A pilot of one brief on `oss-20b`, which found two faults in how our code read a reply; both fixed. Runs on the corrected code were started during a disruption the Portal reported itself; the page says how far they got | [docs/results/live-portal.md](docs/results/live-portal.md), [docs/runbooks/live.md](docs/runbooks/live.md) |
+| Live runs: Cortensor Portal | A pilot of one brief on `oss-20b`, which found two faults in how our code read a reply, and a first farm message, which found one in our prompt; all fixed. Runs on the corrected code were started during a disruption the Portal reported itself; the page says how far they got | [docs/results/live-portal.md](docs/results/live-portal.md), [docs/runbooks/live.md](docs/runbooks/live.md) |
 
 Tests: more than 600, all offline. The fast set and the demo run on Linux in CI for every push; the slow set (real processes, SIGKILL, two services) runs with `make test-all`.
 

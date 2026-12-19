@@ -75,7 +75,7 @@ uv run python -m examples.farmhand accuracy --provider portal --out runs/accurac
 uv run python -m examples.farmhand accuracy --provider groq --out runs/accuracy/groq   # needs more than Groq's free plan
 ```
 
-Each reading is saved to `rows.jsonl` in the folder as it is made. The same command with the same `--out` carries on with the messages that are left.
+Each reading is saved to `rows.jsonl` in the folder as it is made. The same command with the same `--out` carries on with the messages that are left, and reads again the ones that got no answer, so run it once more after an outage. `--tries` sets how often a message is tried in one run (4 unless given).
 
 One reading of each fixture message by the first reader. A turn that fails is tried again, up to four times with five seconds between, so the table measures the reader and not the provider's failures; it says how many messages needed more than one try. The table says how many were read exactly, how many differently, and of those how many code alone would have stopped. Thirty turns per provider, plus the tries that failed.
 

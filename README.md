@@ -115,7 +115,7 @@ In the first row another 31 jobs were recorded but their sender was never told. 
 | --- | --- |
 | Groq, free plan ([page](docs/results/live-groq.md)) | Every one of 57 requests was refused as too large (HTTP 413). OpenMinion sends about 45,000 bytes for one turn of an agent with no tools; the plan allows 8,000 tokens a minute. The measurement cannot run there |
 | Cortensor Portal, `oss-20b`, a pilot of one brief ([page](docs/results/live-portal.md)) | All 13 answer requests were answered, in 69 to 145 seconds each. All 10 of the follow-up requests OpenMinion adds failed (HTTP 502). Five of six plan replies came back inside OpenMinion's own `respond` envelope, which a typed turn refuses. Neither the plain script nor the job finished the brief |
-| Cortensor Portal, after the pilot ([the same page](docs/results/live-portal.md)) | The pilot's record showed two faults in how our own code read a reply. Both are fixed, with the model's real replies as test fixtures, and the measurement was started again during a disruption the Portal reported itself. The page says how far it got |
+| Cortensor Portal, after the pilot ([the same page](docs/results/live-portal.md)) | The pilot's record showed two faults in how our own code read a reply, and the first farm message a third, in our prompt: a right reading came back under field names of the model's own. All are fixed, with the model's real replies as test fixtures, and the measurement was started again during a disruption the Portal reported itself. The page says how far it got |
 
 The live samples are small. The Portal's free plan allows 100 requests in any two hours and counts the ones that fail, and one turn is two requests.
 

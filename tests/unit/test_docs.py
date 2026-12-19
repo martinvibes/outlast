@@ -379,3 +379,42 @@ def test_the_portal_page_quotes_what_the_gemma4_pilots_records_show():
     said = "Router capacity is temporarily full. Please retry shortly."
     assert f"HTTP 503: {said}" in kept and f"`{said}`" in page
 
+
+
+def test_the_portal_page_quotes_what_the_stopped_farm_runs_records_show():
+    """The first run of the 30 farm messages met the outage and one answer; the page's
+    figures and the reply it quotes are the ones in the records."""
+    page = (ROOT / "docs/results/live-portal.md").read_text()
+    requests = _lines(PORTAL / "accuracy-first-stopped/relay.jsonl")
+    answers = [request for request in requests if request["kind"] == "entry"]
+    follow_ups = [request for request in requests if request["kind"] == "freshness_classify"]
+    assert (len(requests), len(answers), len(follow_ups)) == (7, 6, 1)
+    answered = [request for request in answers if request["status"] == 200]
+    timed_out = sorted(request["seconds"] for request in answers if request["status"] == 504)
+    assert (len(answered), len(timed_out)) == (1, 5) and follow_ups[0]["status"] == 504
+    assert f"| The turn's answer | 6 | 1 | 5 | {answered[0]['seconds']:.1f} answered; " \
+           f"{timed_out[0]:.1f} to {timed_out[-1]:.1f} timed out |" in page
+    assert f"| OpenMinion's follow-up classification | 1 | 0 | 1 | {follow_ups[0]['seconds']:.1f} |" in page
+    (row,) = _lines(PORTAL / "accuracy-first-stopped/rows.jsonl")
+    assert (row["id"], row["outcome"], row["tries"]) == ("m01", "no_answer", 4)
+    assert f"`{row['text']}`" in page
+    (reply,) = json.loads((ROOT / "tests/examples/portal_readings.json").read_text())["replies"]
+    assert f"`{reply['text'].removeprefix('openminion: ')}`" in page
+    for name in ("feeding", "selling", "crate", "price_per_crate"):
+        assert f'"{name}"' in reply["text"] and f"`{name}`" in page
+    assert "commit `97959fe`" in page
+
+
+def test_the_three_schema_variants_differ_only_in_the_schema_and_all_timed_out():
+    page = (ROOT / "docs/results/live-portal.md").read_text()
+    original = json.loads((PORTAL / "probe/classify_request.json").read_text())
+    seconds = []
+    for name in ("inlined", "relaxed", "open"):
+        sent = json.loads((PORTAL / f"probe/schema-variants/{name}_request.json").read_text())
+        assert sent["tools"][0]["function"]["parameters"] != original["tools"][0]["function"]["parameters"]
+        sent["tools"][0]["function"]["parameters"] = original["tools"][0]["function"]["parameters"]
+        assert sent == original, name
+        reply = json.loads((PORTAL / f"probe/schema-variants/{name}_reply.json").read_text())
+        assert reply["status"] == 504 and "router_timeout" in reply["body"]
+        seconds.append(reply["seconds"])
+    assert f"All three timed out after {min(seconds):.1f} to {max(seconds):.1f} seconds" in page
