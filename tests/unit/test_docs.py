@@ -245,6 +245,59 @@ def test_the_portals_own_count_of_the_pilots_time_is_the_pilots_requests():
     assert f"count {total} requests, {total - failed} completed and {failed} failed" in (ROOT / "WHAT_WE_LEARNED.md").read_text()
 
 
+def test_the_portals_timeline_lists_a_disruption_for_a_quarter_hour_that_held_only_the_pilot():
+    """The page says Cortensor's status timeline has an availability event and a latency event
+    for 23:15 to 23:30 UTC, and that the requests of that quarter hour were the pilot's."""
+    page = (ROOT / "docs/results/live-portal.md").read_text()
+    snapshot = json.loads((PORTAL / "portal-status-2026-12-19T0037Z.json").read_text())
+    events = {event["category"]: event for event in snapshot["timeline"]
+              if event["started_at"].startswith("2026-12-18T23:15:00")}
+    assert set(events) == {"Availability", "Latency"}
+    for event in events.values():
+        assert event["resolved_at"].startswith("2026-12-18T23:30:00")
+    assert "from 23:15 to 23:30 UTC" in page
+    assert f"`{events['Availability']['detail']}`" in page
+    answers, refused = [], []
+    for request in _lines(PORTAL / "pilot/relay.jsonl"):
+        ended = time.gmtime(request["at"] + request["seconds"])
+        if (ended.tm_hour, ended.tm_min // 15) == (23, 1):
+            (answers if request["status"] == 200 else refused).append(request)
+    assert {request["kind"] for request in answers} == {"entry"}
+    assert {(request["kind"], request["status"]) for request in refused} == {("freshness_classify", 502)}
+
+    def spread(requests):
+        seconds = [request["seconds"] for request in requests]
+        return f"{min(seconds):.1f} to {max(seconds):.1f} seconds"
+
+    assert (len(answers), len(refused)) == (7, 5)
+    assert f"seven answers, served in {spread(answers)}" in page
+    assert f"five follow-up requests, refused after {spread(refused)}" in page
+    assert "whose twelve requests were all ours" in (ROOT / "WHAT_WE_LEARNED.md").read_text()
+
+
+def test_the_ten_refusals_of_the_pilot_were_nine_of_one_kind_and_one_of_another():
+    """Nine replies were the size of the refusal later captured by hand and one was smaller;
+    OpenMinion kept two notes in the same proportion. The pages say nine and one, not ten."""
+    refused = [request for request in _lines(PORTAL / "pilot/relay.jsonl") if request["status"] == 502]
+    captured = json.loads((PORTAL / "probe/classify_reply_502.json").read_text())
+    same_size = len(captured["body"].encode())
+    sizes = sorted(request["bytes_out"] for request in refused)
+    assert sizes == [179] + [same_size] * 9 and same_size == 203
+    notes = json.loads((PORTAL / "pilot/classifier_notes.json").read_text())["notes"]
+    texts = {note["note"].rsplit("HTTP 502: ", 1)[1]: note["rows"] for note in notes}
+    assert texts == {"Model tool arguments do not match the advertised schema.": 18,
+                     "Model response did not contain the required tool call.": 2}
+    assert "Model tool arguments do not match the advertised schema." in captured["body"]
+    page = (ROOT / "docs/results/live-portal.md").read_text()
+    learned = (ROOT / "WHAT_WE_LEARNED.md").read_text()
+    upstream = (ROOT / "UPSTREAM.md").read_text()
+    for text in texts:
+        assert f"`{text}`" in page
+        assert f"`{text}`" in learned
+    assert "Nine of the ten replies were 203 bytes long" in page and "one was 179 bytes" in page
+    assert "nine times" in learned and "nine times" in upstream
+
+
 def test_the_week_figures_behind_the_guess_are_in_the_statistics_file():
     week = json.loads((ROOT / "research/portal-stats-7d-2026-12-17.json").read_text())
     hours = [hour for hour in week["charts"]["requests"]["series"] if hour["total"]]

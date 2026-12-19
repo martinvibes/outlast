@@ -23,7 +23,7 @@ Canaries for U1 to U5 are in `tests/canaries/test_a2a_jobs.py`, for U6 in `tests
 
 Two more things the live runs showed are already upstream, and we have a record but no draft for them ([docs/results/live-portal.md](docs/results/live-portal.md), [docs/results/live-groq.md](docs/results/live-groq.md)):
 
-- The freshness classification request failed 10 times in 10 on the Portal's `oss-20b` with HTTP 502 `Model tool arguments do not match the advertised schema` (code `model_tool_contract_violation`; the exact reply and a forced tool call that did work are in `docs/results/live-portal/probe/`). #718 reports the same request refused by Groq, #635 its cost, and #1277 asked for a setting to skip it.
+- The freshness classification request failed 10 times in 10 on the Portal's `oss-20b` with HTTP 502: nine times `Model tool arguments do not match the advertised schema.` and once `Model response did not contain the required tool call.` The first, captured by hand, carries the code `model_tool_contract_violation`; that reply and a forced tool call that did work are in `docs/results/live-portal/probe/`. #718 reports the same request refused by Groq, #635 its cost, and #1277 asked for a setting to skip it.
 - A request refused as too large (HTTP 413) is sent nine times under the Groq preset: `test_a_request_refused_as_too_large_is_sent_nine_times`. Our search on 2026-12-19 did not look for an existing report of this one.
 
 ## Before filing
