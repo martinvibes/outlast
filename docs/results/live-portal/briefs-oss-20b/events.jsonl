@@ -82,3 +82,16 @@
 {"at": "2026-12-19T06:13:50Z", "kind": "step_failed", "job": "brief-001", "step": "section_3", "attempt": 2, "data": {"failure": "transient", "error_type": "ProviderError", "to_state": "RETRY_WAIT"}}
 {"at": "2026-12-19T06:13:59Z", "kind": "claimed", "job": "brief-001", "step": null, "attempt": null, "data": {"was": "RETRY_WAIT"}}
 {"at": "2026-12-19T06:13:59Z", "kind": "step_started", "job": "brief-001", "step": "section_3", "attempt": 3, "data": null}
+{"at": "2026-12-19T06:23:19Z", "kind": "agent_turn", "job": "brief-001", "step": "section_3", "attempt": 3, "data": {"ok": true, "seconds": 560.748, "used_fallback": false, "session_id": "brief-001-section_3-3-e03d5221", "run_id": "0e1112ea60bb469ea1a2078a7006b2cf", "thread_id": "brief-001-section_3-3-e03d5221:bcc4093b1c884b9aa6bfe8acb6db5900"}}
+{"at": "2026-12-19T06:23:19Z", "kind": "step_failed", "job": "brief-001", "step": "section_3", "attempt": 3, "data": {"failure": "validation", "error_type": "OutputInvalid", "to_state": "RETRY_WAIT"}}
+{"at": "2026-12-19T06:23:28Z", "kind": "claimed", "job": "brief-001", "step": null, "attempt": null, "data": {"was": "RETRY_WAIT"}}
+{"at": "2026-12-19T06:23:28Z", "kind": "step_started", "job": "brief-001", "step": "section_3", "attempt": 4, "data": null}
+{"at": "2026-12-19T06:26:30Z", "kind": "agent_turn", "job": "brief-001", "step": "section_3", "attempt": 4, "data": {"ok": true, "seconds": 181.785, "used_fallback": false, "session_id": "brief-001-section_3-4-e03b41cb", "run_id": "0eee8115b8f34c6283ba69387a0c442c", "thread_id": "brief-001-section_3-4-e03b41cb:4692ef12e8384b94abc2685fa941337e"}}
+{"at": "2026-12-19T06:26:30Z", "kind": "step_done", "job": "brief-001", "step": "section_3", "attempt": 4, "data": null}
+{"at": "2026-12-19T06:26:30Z", "kind": "step_started", "job": "brief-001", "step": "check", "attempt": 1, "data": null}
+{"at": "2026-12-19T06:36:30Z", "kind": "agent_turn", "job": "brief-001", "step": "check", "attempt": 1, "data": {"ok": true, "seconds": 599.954, "used_fallback": false, "session_id": "brief-001-check-1-369d50ac", "run_id": "650ee531be584c81aa3a2e1bb8771ebb", "thread_id": "brief-001-check-1-369d50ac:92327def1f054e60a10537cc4818b748"}}
+{"at": "2026-12-19T06:36:30Z", "kind": "step_done", "job": "brief-001", "step": "check", "attempt": 1, "data": null}
+{"at": "2026-12-19T06:36:30Z", "kind": "step_started", "job": "brief-001", "step": "save", "attempt": 1, "data": null}
+{"at": "2026-12-19T06:36:30Z", "kind": "effect_applied", "job": "brief-001", "step": "save", "attempt": null, "data": null}
+{"at": "2026-12-19T06:36:30Z", "kind": "step_done", "job": "brief-001", "step": "save", "attempt": 1, "data": null}
+{"at": "2026-12-19T06:36:30Z", "kind": "done", "job": "brief-001", "step": null, "attempt": null, "data": null}

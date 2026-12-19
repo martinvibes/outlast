@@ -22,3 +22,9 @@
 {"at": 1797660625.739361, "label": "durable:brief-001", "kind": "freshness_classify", "status": 502, "error": null, "seconds": 66.0126, "bytes_in": 3954, "bytes_out": 203}
 {"at": 1797660692.3044841, "label": "durable:brief-001", "kind": "entry", "status": 200, "error": null, "seconds": 69.5807, "bytes_in": 47463, "bytes_out": 285}
 {"at": 1797660762.31305, "label": "durable:brief-001", "kind": "entry", "status": 200, "error": null, "seconds": 68.2115, "bytes_in": 47463, "bytes_out": 286}
+{"at": 1797660839.335061, "label": "durable:brief-001", "kind": "entry", "status": 200, "error": null, "seconds": 262.4445, "bytes_in": 47463, "bytes_out": 380}
+{"at": 1797661101.8146718, "label": "durable:brief-001", "kind": "freshness_classify", "status": 502, "error": null, "seconds": 297.8455, "bytes_in": 4715, "bytes_out": 203}
+{"at": 1797661408.996696, "label": "durable:brief-001", "kind": "entry", "status": 200, "error": null, "seconds": 102.2693, "bytes_in": 47463, "bytes_out": 1012}
+{"at": 1797661511.311736, "label": "durable:brief-001", "kind": "freshness_classify", "status": 502, "error": null, "seconds": 78.8275, "bytes_in": 4715, "bytes_out": 203}
+{"at": 1797661590.464376, "label": "durable:brief-001", "kind": "entry", "status": 200, "error": null, "seconds": 162.023, "bytes_in": 48859, "bytes_out": 1957}
+{"at": 1797661752.509387, "label": "durable:brief-001", "kind": "freshness_classify", "status": 504, "error": null, "seconds": 437.5324, "bytes_in": 5406, "bytes_out": 105}

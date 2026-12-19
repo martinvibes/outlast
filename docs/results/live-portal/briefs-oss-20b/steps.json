@@ -3,9 +3,9 @@
   "jobs": [
     {
       "job": "brief-001",
-      "state": "RUNNING",
+      "state": "DONE",
       "created": "2026-12-19T00:45:55Z",
-      "updated": "2026-12-19T06:13:59Z",
+      "updated": "2026-12-19T06:36:30Z",
       "steps": [
         {
           "step": "plan",
@@ -46,14 +46,36 @@
         },
         {
           "step": "section_3",
-          "state": "RUNNING",
-          "attempts": 3,
+          "state": "DONE",
+          "attempts": 4,
+          "validation_failures": 1,
+          "finished": "2026-12-19T06:26:30Z",
+          "kept": {
+            "heading": "Strategies to Mitigate Light Shortages",
+            "text": "When light is scarce, farmers can rotate lighting, extend artificial illumination during low‐sun periods, or use high‑intensity bulbs that mimic daylight colors. Providing day‑long dimmed light keeps hens active and reduces stress. Installing motion‑activated or programmable timers lets birds adapt to natural dawn and dusk cues, while supplemental UV‑b lamps improve egg quality. Managing feeder placement near light sources encourages feeding. Regular monitoring of activity patterns helps adjust lighting schedules. In case of severe shortages, temporary shade cover or daylight‑simulation systems can bridge gaps, maintaining behavioral health and production levels."
+          }
+        },
+        {
+          "step": "check",
+          "state": "DONE",
+          "attempts": 1,
           "validation_failures": 0,
-          "finished": null,
-          "last_error": {
-            "type": "ProviderError",
-            "message": "EMPTY_PROVIDER_RESPONSE: Provider returned no usable entry response after configured retries",
-            "kind": "transient"
+          "finished": "2026-12-19T06:36:30Z",
+          "kept": {
+            "notes": "The brief sections are aligned with their headings, practical, and present no internal contradictions.",
+            "verdict": "pass"
+          }
+        },
+        {
+          "step": "save",
+          "state": "DONE",
+          "attempts": 1,
+          "validation_failures": 0,
+          "finished": "2026-12-19T06:36:30Z",
+          "kept": {
+            "title": "Lighting Requirements for Laying Hens: Hours, Impacts, and Management",
+            "verdict": "pass",
+            "words": 291
           }
         }
       ]

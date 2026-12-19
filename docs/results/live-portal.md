@@ -116,7 +116,7 @@ The run was started again from that commit, into a new folder. Each pass waits u
 
 ## Runs with the changed code
 
-Taken from the run folders at 06:16 UTC on 2026-12-19, while the runs were still going. None of them is finished, and no rate is worked out from them. Six briefs on `oss-20b` were started at 00:41 UTC from commit `4afe5a1`, and one brief on `gemma4` at 01:11 UTC. The records: [briefs-oss-20b](live-portal/briefs-oss-20b/), [brief-gemma4-2](live-portal/brief-gemma4-2/), [accuracy-second-stopped](live-portal/accuracy-second-stopped/), [accuracy-third](live-portal/accuracy-third/).
+Taken from the run folders on 2026-12-19 while the runs were still going: the `oss-20b` brief run at 06:38 UTC, the others at 06:16 UTC. **One brief is finished.** The job saved all five turns of the first `oss-20b` brief and wrote it at 06:36:30 UTC. Nothing else is finished: the other five briefs had not been begun, `gemma4` had given no reply, and one of the 30 farm messages had been read. One brief is not a rate, and no rate is worked out here. Six briefs on `oss-20b` were started at 00:41 UTC from commit `4afe5a1`, and one brief on `gemma4` at 01:11 UTC. The records: [briefs-oss-20b](live-portal/briefs-oss-20b/), [brief-gemma4-2](live-portal/brief-gemma4-2/), [accuracy-second-stopped](live-portal/accuracy-second-stopped/), [accuracy-third](live-portal/accuracy-third/).
 
 **The limits were raised in the outage.** The two brief runs began with limits of ours, 12 and 16 tries a turn, set to save requests of the plan's allowance. From about 01:05 UTC every request timed out. At 01:42 UTC both runs were stopped by hand and continued from their job stores with the library's default of 60 tries a turn: the smaller limits would have ended the jobs while the Portal was still down. The `oss-20b` job had its plan saved from 01:05 UTC and kept it across the stop; the worker that took the job over went on with the next turn. The plain script has no such limit to raise: it ends at its first failed turn.
 
@@ -124,28 +124,34 @@ Taken from the run folders at 06:16 UTC on 2026-12-19, while the runs were still
 
 ### The brief on `oss-20b`
 
-The job, `brief-001`, was accepted at 00:45:55 UTC. At 06:16 UTC it had three of its five turns saved and was on the fourth ([steps.json](live-portal/briefs-oss-20b/steps.json)). Only the first of the six briefs had been begun.
+The job, `brief-001`, was accepted at 00:45:55 UTC and was done at 06:36:30 UTC, 5 hours 50 minutes later: 5 of 5 turns saved in 24 tries, and the brief written once ([steps.json](live-portal/briefs-oss-20b/steps.json), [results.jsonl](live-portal/briefs-oss-20b/results.jsonl)). For 3 hours 31 minutes of that time our machine was asleep. When the records were taken, the second of the six briefs had no record yet.
 
 | Turn | State | Tries | Saved (UTC) |
 |---|---|---:|---|
 | plan | done | 3 | 01:05:27 |
 | section_1 | done | 8 | 02:04:50 |
 | section_2 | done | 8 | 06:11:31 |
-| section_3 | running | 3 | |
+| section_3 | done | 4 | 06:26:30 |
+| check | done | 1 | 06:36:30 |
+| save | done | 1 | 06:36:30 |
 
-Its own log has 84 events: 22 tries started, 3 turns kept, 17 turns ended by a provider error ([events.jsonl](live-portal/briefs-oss-20b/events.jsonl)). Three things got in its way, and each time it went on from the last saved turn:
+`save` is the step that writes the brief. It asks the model nothing.
+
+Its own log has 97 events ([events.jsonl](live-portal/briefs-oss-20b/events.jsonl)). Of the 24 tries of a model turn it started, 17 were ended by a provider error, 1 was lost with the worker that was stopped, 1 gave an answer our own check refused, and 5 were kept. Three things got in its way, and each time it went on from the last saved turn:
 
 - **The Portal's outage.** The six requests for section 1 that the relay recorded between 01:05 and 01:50 UTC all timed out (HTTP 504 after 437.4 to 439.6 seconds). The next, at 02:01:53 UTC, was answered in 90.5 seconds.
 - **The stop at 01:42 UTC.** The store's log has `lease_voided`, `duplicate_submit` and `claimed` at 01:42:38 UTC. One try of section 1 was in flight and was lost with the worker that was stopped. The worker that took the job over started with section 1. The plan was not asked for again: no try of `plan` starts after 01:05:27 UTC.
 - **Our machine's sleep.** The eighth try of section 2 began at 02:31:28 UTC, three minutes before the machine slept. Its request went out at 06:08:24 UTC, after the wake, and was answered in 121.1 seconds. The turn was saved at 06:11:31 UTC. The job was not started again for this, and neither saved turn was asked for again.
 
+**The rest of the brief came in the half hour after the wake.** Section 3 took four tries. Two replies had no answer in them (below). The third was an answer of 15 words, and our own check refused it, because a section must have at least 30 (`OutputInvalid` at 06:23:19 UTC, after a turn of 560.7 seconds; [refused_answer.json](live-portal/briefs-oss-20b/refused_answer.json)); the job asked again. The fourth passed and was saved at 06:26:30 UTC. The check turn passed on its first try and was saved at 06:36:30 UTC. That turn took 600.0 seconds, 437.5 of them waiting for OpenMinion's follow-up request to time out. The brief was written in the same second, once: `effect_applied` is in the log one time. No turn was begun again after it had been saved.
+
 What it saved is prose. Section 1 begins: "Optimal daily exposure hinges on a 16‑to‑18‑hour daylight regime, mimicking long summer days."
 
-**The plain script** made one request, at 00:41:43 UTC. The Portal answered it with HTTP 200 after 252.4 seconds, a reply of 569 bytes. OpenMinion found no usable answer in it and ended the turn with `EMPTY_PROVIDER_RESPONSE`. The script ended there: 0 turns kept, 1 try, 253.1 seconds ([results.jsonl](live-portal/briefs-oss-20b/results.jsonl)).
+**The plain script** made one request, at 00:41:43 UTC. The Portal answered it with HTTP 200 after 252.4 seconds, a reply of 569 bytes. OpenMinion found no usable answer in it and ended the turn with `EMPTY_PROVIDER_RESPONSE`. The script ended there: 0 turns kept, 1 try, 253.1 seconds ([results.jsonl](live-portal/briefs-oss-20b/results.jsonl)). On the same brief the job kept 5 of 5.
 
 **An HTTP 200 with no answer in it** is a fault the pilot did not show. It came three times in this run: to the plain script's one request, and to the job's first two tries of section 3 (HTTP 200 after 69.6 and 68.2 seconds, replies of 285 and 286 bytes). The job waited and tried again; the script had ended ([empty_replies.json](live-portal/briefs-oss-20b/empty_replies.json)). The relay keeps sizes and times, not the reply's text, so what those replies held is not known.
 
-**The follow-up request failed every time again.** Three were sent, one after each kept answer. All three were refused with HTTP 502 and the 203-byte reply, after 197.4, 86.5 and 66.0 seconds.
+**The follow-up request failed every time again.** Six were sent, one after each answer the Portal gave. Five were refused with HTTP 502 and the 203-byte reply, after 197.4, 86.5, 66.0, 297.8 and 78.8 seconds. The sixth timed out (HTTP 504 after 437.5 seconds).
 
 ### The brief on `gemma4`
 

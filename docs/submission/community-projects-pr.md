@@ -58,6 +58,7 @@ Restarting from the top is the simplest retry: a script that retries each turn i
 ## Measured, live (free plans, 2026-12-18 and 19; small)
 
 - **Cortensor Portal, `oss-20b`, a pilot of one brief:** all 13 answer requests were answered, in 69 to 145 seconds each. All 10 of the follow-up requests OpenMinion adds failed with HTTP 502. Five of six plan replies came back inside OpenMinion's own `respond` envelope, which a typed turn refuses. Neither the plain script nor the job finished that brief, and its record showed two faults in how our own code read a reply. Both are fixed, with the model's real replies as test fixtures; the runs on the corrected code and how far they got are in `docs/results/live-portal.md`.
+- **Cortensor Portal, `oss-20b`, on the corrected code:** one Outlast job finished a five-turn brief on 2026-12-19: 5 of 5 turns saved in 24 tries, across an outage of the Portal (six timeouts in a row), a restart of its worker and a sleep of 3 hours 31 minutes of our own laptop, with no saved turn asked for again. The plain script on the same brief made one request and kept nothing. One brief is not a rate; the other runs were not finished. `docs/results/live-portal.md`
 - **Groq:** the free plan refused all 57 requests as too large (HTTP 413): OpenMinion sends about 45,000 bytes for one turn of an agent with no tools. `docs/results/live-groq.md`
 
 ## Findings worth maintainer eyes

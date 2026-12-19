@@ -421,50 +421,93 @@ def test_the_three_schema_variants_differ_only_in_the_schema_and_all_timed_out()
     assert f"All three timed out after {min(seconds):.1f} to {max(seconds):.1f} seconds" in page
 
 
-def test_the_portal_page_says_what_the_unfinished_brief_job_had_saved_and_what_got_in_its_way():
+def test_the_portal_page_says_how_the_brief_job_finished_and_what_got_in_its_way():
     page = (ROOT / "docs/results/live-portal.md").read_text()
     (job,) = json.loads((PORTAL / "briefs-oss-20b/steps.json").read_text())["jobs"]
-    assert (job["job"], job["state"]) == ("brief-001", "RUNNING")
+    assert (job["job"], job["state"]) == ("brief-001", "DONE")
+    assert [step["step"] for step in job["steps"]] == ["plan", "section_1", "section_2", "section_3", "check", "save"]
     for step in job["steps"]:
-        state = "done" if step["state"] == "DONE" else "running"
-        saved = step["finished"][11:19] + " " if step["finished"] else ""
-        assert f"| {step['step']} | {state} | {step['attempts']} | {saved}|" in page
+        assert step["state"] == "DONE"
+        assert f"| {step['step']} | done | {step['attempts']} | {step['finished'][11:19]} |" in page
     first = job["steps"][1]["kept"]["text"].split(". ")[0] + "."
     assert f'Section 1 begins: "{first}"' in page
+    assert f"was accepted at {job['created'][11:19]} UTC and was done at {job['updated'][11:19]} UTC" in page
 
     events = _lines(PORTAL / "briefs-oss-20b/events.jsonl")
-    started = [event for event in events if event["kind"] == "step_started"]
+    assert f"Its own log has {len(events)} events" in page
+    assert events[-1]["kind"] == "done" and events[-1]["at"] == job["updated"]
+    assert [event["kind"] for event in events].count("effect_applied") == 1
+    started = [event for event in events if event["kind"] == "step_started" and event["step"] != "save"]
     turns = [event for event in events if event["kind"] == "agent_turn"]
-    kept = [event for event in turns if event["data"]["ok"]]
-    assert f"{len(events)} events: {len(started)} tries started, {len(kept)} turns kept, " \
-           f"{len(turns) - len(kept)} turns ended by a provider error" in page
-    # The plan was saved once and never begun again: not after the stop, not after the sleep.
-    plan_saved = next(event["at"] for event in events if event["kind"] == "step_done" and event["step"] == "plan")
-    assert not [event for event in started if event["step"] == "plan" and event["at"] > plan_saved]
-    assert f"no try of `plan` starts after {plan_saved[11:19]} UTC" in page
+    errors = [event for event in turns if not event["data"]["ok"]]
+    refused = [event for event in events if event["kind"] == "step_failed" and event["data"]["failure"] == "validation"]
+    kept = [event for event in events if event["kind"] == "step_done" and event["step"] != "save"]
+    lost = len(started) - len(turns)
+    assert (len(started), len(errors), lost, len(refused), len(kept)) == (24, 17, 1, 1, 5)
+    assert f"Of the {len(started)} tries of a model turn it started, {len(errors)} were ended by a provider error, " \
+           f"{lost} was lost with the worker that was stopped, {len(refused)} gave an answer our own check refused, " \
+           f"and {len(kept)} were kept" in page
+    # No turn was begun again once it had been saved: not after the stop, not after the sleep.
+    saved_at = {}
+    for event in events:
+        if event["kind"] == "step_done":
+            saved_at[event["step"]] = event["at"]
+        assert not (event["kind"] == "step_started" and event["step"] in saved_at), event
+    assert "No turn was begun again after it had been saved" in page
+    assert f"no try of `plan` starts after {saved_at['plan'][11:19]} UTC" in page
     at_the_stop = [event["kind"] for event in events if event["at"] == "2026-12-19T01:42:38Z"]
     assert at_the_stop[:3] == ["lease_voided", "duplicate_submit", "claimed"]
-    lost = {event["attempt"] for event in started if event["step"] == "section_1"} \
+    lost_tries = {event["attempt"] for event in started if event["step"] == "section_1"} \
         - {event["attempt"] for event in turns if event["step"] == "section_1"}
-    assert lost == {5}
+    assert lost_tries == {5}
+
+    refusal = json.loads((PORTAL / "briefs-oss-20b/refused_answer.json").read_text())
+    assert refusal["last_error"] == {"type": "OutputInvalid", "message": "the section has 15 words, fewer than 30",
+                                     "kind": "validation"}
+    assert (refusal["step"], refusal["tries"], refusal["refused_try"]) == ("section_3", 4, 3)
+    assert refusal["refused_at"] == refused[0]["at"]
+    assert "an answer of 15 words" in page and "must have at least 30" in page
+    assert f"`OutputInvalid` at {refusal['refused_at'][11:19]} UTC, after a turn of {refusal['turn_seconds']:.1f} seconds" in page
+    check = next(event for event in turns if event["step"] == "check")
+    assert f"That turn took {check['data']['seconds']:.1f} seconds" in page
 
     relay = [line for line in _lines(PORTAL / "briefs-oss-20b/relay.jsonl") if line["label"] == "durable:brief-001"]
     outage = sorted(line["seconds"] for line in relay if line["bytes_in"] == 44509 and line["status"] == 504)
     assert len(outage) == 6
     assert f"all timed out (HTTP 504 after {outage[0]:.1f} to {outage[-1]:.1f} seconds)" in page
-    answers = [line for line in relay if line["kind"] == "entry" and line["status"] == 200 and line["bytes_out"] > 500]
-    assert len(answers) == len(kept) == 3
+    answers = [line for line in relay if line["kind"] == "entry" and line["status"] == 200 and line["bytes_out"] > 300]
+    assert len(answers) == 6  # five kept and the one our check refused
     assert f"was answered in {answers[1]['seconds']:.1f} seconds" in page
     assert f"was answered in {answers[2]['seconds']:.1f} seconds" in page
     follow_ups = [line for line in relay if line["kind"] == "freshness_classify"]
-    assert [(line["status"], line["bytes_out"]) for line in follow_ups] == [(502, 203)] * 3
-    a, b, c = (line["seconds"] for line in follow_ups)
-    assert f"the 203-byte reply, after {a:.1f}, {b:.1f} and {c:.1f} seconds" in page
+    assert [(line["status"], line["bytes_out"]) for line in follow_ups] == [(502, 203)] * 5 + [(504, 105)]
+    a, b, c, d, e, f = (line["seconds"] for line in follow_ups)
+    assert f"the 203-byte reply, after {a:.1f}, {b:.1f}, {c:.1f}, {d:.1f} and {e:.1f} seconds" in page
+    assert f"The sixth timed out (HTTP 504 after {f:.1f} seconds)" in page
+    assert f"{f:.1f} of them waiting for OpenMinion's follow-up request to time out" in page
+
+
+def test_the_job_finished_the_brief_the_plain_script_did_not_and_every_page_says_the_same():
+    plain, job = _lines(PORTAL / "briefs-oss-20b/results.jsonl")
+    assert (plain["key"], plain["mode"], plain["ok"], plain["turns_ok"], plain["turn_attempts"]) \
+        == ("brief-001", "one_shot", False, 0, 1)
+    assert (job["key"], job["mode"], job["ok"], job["state"], job["turns_ok"], job["turn_attempts"]) \
+        == ("brief-001", "durable", True, "DONE", 5, 24)
+    said = f"{job['turns_ok']} of 5 turns saved in {job['turn_attempts']} tries"
+    for path in ("docs/results/live-portal.md", "README.md", "docs/submission/dorahacks.md",
+                 "docs/submission/community-projects-pr.md"):
+        text = (ROOT / path).read_text()
+        assert said in text, path
+        assert "One brief is not a rate" in text, path
+    assert f"{job['turns_ok']} of 5 turns in {job['turn_attempts']} tries" in (ROOT / "STATUS.md").read_text()
+    page = (ROOT / "docs/results/live-portal.md").read_text()
+    assert "**One brief is finished.**" in page and "Nothing else is finished" in page
+    assert "On the same brief the job kept 5 of 5." in page
 
 
 def test_the_portal_page_says_the_plain_script_ended_on_a_reply_with_no_answer_in_it():
     page = (ROOT / "docs/results/live-portal.md").read_text()
-    (plain,) = _lines(PORTAL / "briefs-oss-20b/results.jsonl")
+    plain = _lines(PORTAL / "briefs-oss-20b/results.jsonl")[0]
     assert (plain["mode"], plain["ok"], plain["turns_ok"], plain["turn_attempts"]) == ("one_shot", False, 0, 1)
     assert f"0 turns kept, 1 try, {plain['seconds']:.1f} seconds" in page
     empty = json.loads((PORTAL / "briefs-oss-20b/empty_replies.json").read_text())["turns"]
