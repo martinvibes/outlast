@@ -37,6 +37,6 @@ Durable agent jobs for the OpenMinion Python SDK, for a network where an answer 
 - Repository: https://github.com/martinvibes/outlast
 - What we learned: WHAT_WE_LEARNED.md, BUILDING_BLOCKS_TESTED.md and SDK_WORKFLOW.md in the repository
 - Pull request to cortensor/community-projects: <!-- add the link -->
-- Demo video (2 min 12 s): https://github.com/martinvibes/outlast/blob/main/docs/demo/outlast-demo.mp4
+- Demo video (2 min 12 s): https://youtu.be/M0lx5_K_IOs
 
 ---

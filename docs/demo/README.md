@@ -1,6 +1,6 @@
 # Demo video
 
-[outlast-demo.mp4](outlast-demo.mp4): 2 minutes 12 seconds, 1920×1080, narrated, with subtitles.
+[outlast-demo.mp4](outlast-demo.mp4): 2 minutes 12 seconds, 1920×1080, narrated, with subtitles. On YouTube: https://youtu.be/M0lx5_K_IOs
 
 Nothing in it is staged. The terminal scene shows lines copied from the output of one real run of `make demo`; some lines are left out to fit the frame, none is changed. Every number comes from a test, a recorded run or a published record.
 

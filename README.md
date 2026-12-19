@@ -1,17 +1,57 @@
-# Outlast
+<h1 align="center">Outlast</h1>
 
-**Durable agent jobs for the OpenMinion Python SDK, for a network where an answer takes minutes and may not come.**
+<p align="center"><b>Durable agent jobs for the OpenMinion Python SDK, for a network where an answer takes minutes and may not come.</b></p>
 
-[![ci](https://github.com/martinvibes/outlast/actions/workflows/ci.yml/badge.svg)](https://github.com/martinvibes/outlast/actions/workflows/ci.yml)
-Python 3.12 · `openminion==0.1.27` · MIT · entry for Cortensor Hackathon #5
+<p align="center">
+  <a href="https://github.com/martinvibes/outlast/actions/workflows/ci.yml"><img alt="ci" src="https://github.com/martinvibes/outlast/actions/workflows/ci.yml/badge.svg?branch=main" /></a>
+  <img alt="Python 3.12" src="https://img.shields.io/badge/python-3.12-0B0B0A" />
+  <img alt="openminion 0.1.27" src="https://img.shields.io/badge/openminion-0.1.27-0B0B0A" />
+  <img alt="Cortensor Hackathon 5" src="https://img.shields.io/badge/Cortensor-Hackathon%20%235-E9B949" />
+  <img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-1F8A4C" />
+</p>
 
-**Demo video, 2 minutes:** [docs/demo/outlast-demo.mp4](docs/demo/outlast-demo.mp4). What it shows, and where each claim in it comes from: [docs/demo/README.md](docs/demo/README.md).
+<p align="center">
+  <a href="https://youtu.be/M0lx5_K_IOs"><b>Demo video</b></a> ·
+  <a href="#run-it"><b>Run it in 30 seconds</b></a> ·
+  <a href="#what-was-measured"><b>Measurements</b></a> ·
+  <a href="WHAT_WE_LEARNED.md"><b>What we learned</b></a> ·
+  <a href="UPSTREAM.md"><b>Bugs found</b></a> ·
+  <a href="#see-it"><b>Screenshots</b></a>
+</p>
+
+<p align="center">
+  <a href="https://youtu.be/M0lx5_K_IOs"><img src="docs/media/video.jpg" width="100%" alt="Outlast: durable jobs for OpenMinion agents. Watch the demo video on YouTube" /></a><br/>
+  <sub><b><a href="https://youtu.be/M0lx5_K_IOs">Watch the demo video</a></b> (2 min 12 s): the problem, one real run of <code>make demo</code>, the measurements, and one night live on Cortensor.</sub>
+</p>
+
+Outlast makes each agent turn a checkpointed step of a job. The job survives failed requests, slow turns, a killed process, a restart, a cut link between two services, and a person who takes hours to approve something. A turn whose answer was saved is not asked again, and a result is written exactly once.
+
+Built with the OpenMinion 0.1 Python SDK (`openminion==0.1.27`, Python 3.12) for Cortensor Hackathon #5.
+
+- **Demo video:** https://youtu.be/M0lx5_K_IOs (2 min 12 s). The same file is in the repository, [docs/demo/outlast-demo.mp4](docs/demo/outlast-demo.mp4), and [docs/demo/README.md](docs/demo/README.md) says where each claim in it comes from
+- **Run it:** `uv sync && make demo`, about 30 seconds, no key, no network ([below](#run-it))
+- **Licence:** MIT
+
+> Offline and live results are kept apart on this page, and each one links to its data.
+
+## The problem
 
 Cortensor's public Portal statistics for the week to 2026-12-17 show 54.0 % of 3,076 requests failing, and OpenMinion's `cortensor-portal` preset sends each request once, with no retry. If answers failed at that rate, a script that needs five in a row would finish about one run in eight (12.7 % by arithmetic on the week's hourly figures; 11 of 120 in our offline replay of them).
 
 **Our first live run corrected that picture.** For the three quarter hours it ran in, the Portal's statistics count 23 requests and 10 failures, and they are exactly our own 23. Every answer request was answered. Every failure was a second request that OpenMinion adds to each turn, refused with HTTP 502. So the public failure share is not the share of answers lost. Answers were lost in other ways: three of 13 came back empty, each took 69 to 145 seconds, and minutes later the Portal reported a disruption in which requests timed out after seven minutes. A script that needs five answers in a row is fragile on that, and a crash in the middle throws away the turns that had already answered.
 
-Outlast makes each agent turn a checkpointed step of a job. The job survives failed requests, slow turns, a killed process, a restart, a cut link between two services, and a person who takes hours to approve something. A turn whose answer was saved is not asked again, and a result is written exactly once.
+## 60-second tour for judges
+
+1. **Watch** the [demo video](https://youtu.be/M0lx5_K_IOs), 2 min 12 s.
+2. **Run** `uv sync && make demo`: about 30 seconds, no key, no network. It kills the office service in the middle of the work, and exits 0 only when every report is in the ledger exactly once and no saved model turn ran again.
+3. **Read three results** ([What was measured](#what-was-measured)):
+   - Offline, a five-turn agent job finished 11 of 120 times as a plain script and 120 of 120 times as an Outlast job.
+   - Offline, 3,000 jobs between two services, under process kills, freezes and link cuts, were each recorded exactly once.
+   - Live on Cortensor, one Outlast job finished its brief, 5 of 5 turns in 24 tries, through an outage of the Portal, a restart of its worker and a sleep of 3 hours 31 minutes of our own laptop. The plain script on the same brief kept nothing. One brief is not a rate.
+4. **Check the findings**: eight things to report in OpenMinion 0.1.27, each with a reproduction and a test that fails once upstream fixes it ([UPSTREAM.md](UPSTREAM.md), [WHAT_WE_LEARNED.md](WHAT_WE_LEARNED.md)). They are drafted, not filed.
+5. **See what is not done**: [Not done](#not-done) and [STATUS.md](STATUS.md).
+
+## What is here
 
 This repository holds three things:
 
@@ -24,7 +64,7 @@ Where to look, by what the hackathon asks for:
 | Asked for | Where |
 | --- | --- |
 | A working agent, shown running | `make demo`, below. CI runs it on every push |
-| A video, 1 to 5 minutes | [docs/demo/outlast-demo.mp4](docs/demo/outlast-demo.mp4) (2 min 12 s), with the source of each claim in [docs/demo/README.md](docs/demo/README.md) |
+| A video, 1 to 5 minutes | [On YouTube](https://youtu.be/M0lx5_K_IOs) (2 min 12 s). The same file: [docs/demo/outlast-demo.mp4](docs/demo/outlast-demo.mp4), with the source of each claim in [docs/demo/README.md](docs/demo/README.md) |
 | OpenMinion as a meaningful part of the runtime | [SDK_WORKFLOW.md](SDK_WORKFLOW.md) |
 | The building blocks tested, with bugs and rough edges | [BUILDING_BLOCKS_TESTED.md](BUILDING_BLOCKS_TESTED.md) |
 | What worked, what broke, what should improve | [WHAT_WE_LEARNED.md](WHAT_WE_LEARNED.md) |
@@ -32,6 +72,21 @@ Where to look, by what the hackathon asks for:
 | Portal and Groq, live | [docs/results/live-portal.md](docs/results/live-portal.md), [docs/results/live-groq.md](docs/results/live-groq.md) |
 | Measurements and their data | [docs/results/](docs/results) |
 | What is not done | [STATUS.md](STATUS.md) |
+
+## See it
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/media/checkpoints.jpg" alt="Five agent turns as checkpoints, with the process killed after the second" /><br/><sub><b>Every agent turn is a checkpoint.</b> After a kill, the job starts again at the first turn that was not saved, not from the top.</sub></td>
+    <td width="50%"><img src="docs/media/demo-pass.jpg" alt="The end of one run of make demo, with the checks it computes" /><br/><sub><b><code>make demo</code>.</b> The office is killed with four jobs unfinished. Seven of seven reports are in the ledger exactly once, and no saved turn ran again.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/media/measured.jpg" alt="Offline: 11 of 120 finished as a plain script, 120 of 120 as an Outlast job; 3,000 jobs recorded exactly once" /><br/><sub><b>Measured offline.</b> A stand-in model at the Portal's public failure rates: 11 of 120 as a plain script, 120 of 120 as an Outlast job.</sub></td>
+    <td><img src="docs/media/live.jpg" alt="Timeline of one job on Cortensor on 19 December 2026, from the outage to the finished brief" /><br/><sub><b>Live on Cortensor.</b> One job on <code>oss-20b</code>, through an outage of the Portal, a restart of its worker and a sleep of our laptop: 5 of 5 turns in 24 tries. One brief is not a rate.</sub></td>
+  </tr>
+</table>
+
+The four pictures are frames of the [demo video](https://youtu.be/M0lx5_K_IOs), with the subtitle strip cut off. The terminal lines in it are copied from one real run of `make demo`.
 
 ## Run it
 
@@ -251,3 +306,7 @@ docs/decisions/        the decisions made while building, with what each costs i
 ## Licence
 
 MIT, see [LICENSE](LICENSE).
+
+## Credits
+
+The [demo video](https://youtu.be/M0lx5_K_IOs) is HTML rendered to video with HyperFrames. The voice is Kokoro, a text-to-speech model run on the laptop. The sounds are from Pixabay (Pixabay Content License), through the HyperFrames sound kit. There is no music. The film, like the rest of the project, was made with AI assistance. More in [docs/demo/README.md](docs/demo/README.md).
