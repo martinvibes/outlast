@@ -19,7 +19,7 @@ git archive --prefix=apps/outlast/ HEAD | tar -x -C <path to your community-proj
 Adds **Outlast** (`apps/outlast`): durable agent jobs for the OpenMinion 0.1 Python SDK, and **Farmhand**, a farm-ledger agent built on it. Entry for Cortensor Hackathon #5.
 
 - Standalone repository: https://github.com/martinvibes/outlast
-- DoraHacks: Cortensor Hackathon #5 (#2418), BUIDL "Outlast"
+- DoraHacks: Cortensor Hackathon #5 (#2418), BUIDL "Outlast": https://dorahacks.io/build/55475
 - Demo video (2 min 12 s): https://youtu.be/M0lx5_K_IOs (the claims in it, each with its record: `apps/outlast/docs/demo/README.md`)
 - SDK workflow: `apps/outlast/SDK_WORKFLOW.md`
 - Building blocks tested: `apps/outlast/BUILDING_BLOCKS_TESTED.md`

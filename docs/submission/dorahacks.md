@@ -1,6 +1,6 @@
 # DoraHacks BUIDL page
 
-Created by the owner on 2026-12-19 from the text below, set as headed sections, with a tech-stack line and a list of where to find what the hackathon asks for added. The pull-request line was left out: the pull request was opened afterwards, https://github.com/cortensor/community-projects/pull/291
+Created by the owner on 2026-12-19 (https://dorahacks.io/build/55475) from the text below, set as headed sections, with a tech-stack line and a list of where to find what the hackathon asks for added. The pull-request line was left out: the pull request was opened afterwards, https://github.com/cortensor/community-projects/pull/291
 
 **Name**
 
