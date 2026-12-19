@@ -298,3 +298,31 @@ def test_the_1219_note_shows_the_script_and_the_output_it_was_written_from():
     assert script in note and output in note
     assert "output=Report(events=[])" in output  # validated, and what the model reported is gone
 
+
+def test_the_portal_page_quotes_the_two_replies_to_requests_sent_by_hand():
+    page = (ROOT / "docs/results/live-portal.md").read_text()
+    refused = json.loads((PORTAL / "probe/classify_reply_502.json").read_text())
+    served = json.loads((PORTAL / "probe/small_reply_200.json").read_text())
+    assert (refused["status"], served["status"]) == (502, 200)
+    assert f"refused after {refused['seconds']} seconds with `{refused['body']}`" in page
+    assert f"answered in {served['seconds']} seconds with a proper call" in page
+    call = json.loads(served["body"])["choices"][0]["message"]["tool_calls"][0]["function"]
+    assert (call["name"], json.loads(call["arguments"])) == ("submit_output", {"greeting": "hello"})
+    learned = (ROOT / "WHAT_WE_LEARNED.md").read_text()
+    assert json.loads(refused["body"])["error"]["code"] in learned and f"{served['seconds']} seconds" in learned
+
+
+def test_the_portal_page_quotes_what_the_gemma4_pilots_records_show():
+    page = (ROOT / "docs/results/live-portal.md").read_text()
+    requests = _lines(PORTAL / "gemma4-pilot/relay.jsonl")
+    seconds = sorted(request["seconds"] for request in requests)
+    assert {(request["kind"], request["status"]) for request in requests} == {("entry", 503)} and len(requests) == 5
+    assert f"refused all five answer requests within {seconds[0]:.1f} to {seconds[-1]:.1f} seconds each" in page
+    plain, job = _lines(PORTAL / "gemma4-pilot/results.jsonl")
+    assert (plain["turns_ok"], job["turns_ok"], job["turn_attempts"], job["state"]) == (0, 0, 4, "DEAD")
+    assert f"after {job['seconds']:.0f} seconds" in page
+    assert "ProviderError: 4" in (PORTAL / "gemma4-pilot/report.md").read_text()
+    kept = json.loads((PORTAL / "gemma4-pilot/last_error.json").read_text())["last_error"]["message"]
+    said = "Router capacity is temporarily full. Please retry shortly."
+    assert f"HTTP 503: {said}" in kept and f"`{said}`" in page
+

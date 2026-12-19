@@ -27,6 +27,7 @@ From [relay.jsonl](live-portal/pilot/relay.jsonl): one line per request, with no
 
 - **Every answer request was answered.** Each was 43,819 to 52,267 bytes, nearly all of it OpenMinion's own system text and tool definitions ([live-groq.md](live-groq.md) has the breakdown).
 - **Every follow-up request failed.** When an answer does not arrive through OpenMinion's `respond` tool call, OpenMinion 0.1.27 sends a second request that forces a call of `submit_output`, to classify how fresh the answer needs to be (upstream #635; #718 reports the same request refused by Groq). No setting turns it off. The Portal answered each one with HTTP 502, and OpenMinion kept the note `classifier_error=PROVIDER_ERROR: openai request failed with HTTP 502: Model tool arguments do not match the advertised schema.` OpenMinion carries on without the classification, so the turn is not lost. The cost is one request of the plan's allowance and 45 to 75 seconds, on every turn, for nothing. The request OpenMinion builds is in [classify_request.json](live-portal/probe/classify_request.json).
+- **The refusal is the Portal checking the model's tool arguments, and it does not say what was wrong.** Sent again by hand on 2026-12-19 at 01:05 UTC, the same request was refused after 49.5 seconds with `{"error":{"message":"Model tool arguments do not match the advertised schema.","type":"server_error","param":"choices[0].message.tool_calls[0].function.arguments","code":"model_tool_contract_violation"}}` ([record](live-portal/probe/classify_reply_502.json)). The reply names no argument and does not hold what the model wrote, so a client cannot repair it. A forced tool call of our own with one string field was answered in 25.6 seconds with a proper call ([record](live-portal/probe/small_reply_200.json)). So forced tool calls work on the Portal. What fails is what `oss-20b` writes for the schema of this one request.
 - **Three of the 13 answers were HTTP 200 and still no answer.** OpenMinion raised `EMPTY_PROVIDER_RESPONSE: Provider returned no usable entry response after configured retries`.
 
 ### The Portal's own count of the same time
@@ -83,6 +84,12 @@ Started 2026-12-18 23:42 UTC from commit `636a97c` (the pilot's code, with reque
 - The four 504s came after 436.9 to 438.9 seconds each. Two requests sent by hand, one of them 429 bytes long, got the same after 438 seconds: `{"error":{"message":"Router pool timed out.","type":"server_error","param":null,"code":"router_timeout"}}` ([small_reply.json](live-portal/probe/small_reply.json)).
 - The Portal's own public status said `Partial service disruption`, active since 23:45 UTC, three minutes after this run began ([snapshot](live-portal/portal-status-2026-12-19T0037Z.json)). For the quarter hour from 00:15 UTC it counts 63 requests on the whole Portal, 61 of them failed.
 - Nothing is concluded from this run about how the two ways compare. One brief was started, and its replies were read by code the pilot had shown to be wrong. The records are in [first-run-stopped](live-portal/first-run-stopped/oss-20b-relay.jsonl).
+
+## `gemma4`: no room
+
+2026-12-19, 01:07 UTC, one brief, code at commit `4afe5a1`, a turn could be tried 4 times. The Portal refused all five answer requests within 4.2 to 6.2 seconds each, with HTTP 503 and `Router capacity is temporarily full. Please retry shortly.` Neither way got a first answer, and the job had used its four attempts after 46 seconds. Nothing is known yet about how `gemma4` replies. Records: [relay.jsonl](live-portal/gemma4-pilot/relay.jsonl), [report.md](live-portal/gemma4-pilot/report.md), and the error text the job kept, [last_error.json](live-portal/gemma4-pilot/last_error.json).
+
+That is a fault that passes, and four attempts in 46 seconds is not a fair try at waiting it out: by default a turn may be tried 60 times, with waits that grow to five minutes.
 
 ## Runs with the changed code
 

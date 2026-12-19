@@ -136,7 +136,7 @@ The full account, with a test or script for every claim, is [WHAT_WE_LEARNED.md]
 Eight reports (U1 to U8) and two notes of evidence for existing issues (#777 and #1219) are drafted in [docs/upstream/](docs/upstream) and listed in [UPSTREAM.md](UPSTREAM.md), each with a reproduction. None has been filed yet. Each has a canary test that fails when a new OpenMinion release fixes it:
 
 ```bash
-make canaries                                                # 38 tests, about 7 minutes
+make canaries                                                # 38 tests, about 4 minutes
 uv run python docs/upstream/repro/u8_concurrent_agent_start.py   # one finding at a time
 ```
 
@@ -213,7 +213,7 @@ A number reaches the ledger without the owner only when code found it in the mes
 | `make demo` | The application end to end, with a kill in the middle | nothing | 30 s |
 | `make test` | The fast tests | nothing | 2 min |
 | `make test-all` | Every test that needs no key, with real processes and kills | nothing | 18 min |
-| `make canaries` | The upstream findings still reproduce on the pinned OpenMinion | nothing | 4.5 min |
+| `make canaries` | The upstream findings still reproduce on the pinned OpenMinion | nothing | 4 min |
 | `make brief-smoke` | Three briefs run three ways | nothing | 40 s |
 | `make brief-offline` | The first table above, one seed of 40 briefs | nothing | 20 to 60 min |
 | `make chaos-smoke`, `make chaos` | The second table above, small and full | nothing | 1 min, 85 min |
