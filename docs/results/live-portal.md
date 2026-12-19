@@ -116,7 +116,9 @@ The run was started again from that commit, into a new folder. Each pass waits u
 
 ## Runs with the changed code
 
-Six briefs on `oss-20b`, started 2026-12-19 00:41 UTC from commit `4afe5a1`; one brief on `gemma4` with room to wait (a turn may be tried 16 times), started 01:11 UTC; and the 30 farm messages from commit `97959fe`. They were not finished when this page was written. Nothing about them is claimed here.
+Six briefs on `oss-20b`, started 2026-12-19 00:41 UTC from commit `4afe5a1`; one brief on `gemma4`, started 01:11 UTC; and the 30 farm messages from commit `97959fe`. They were not finished when this page was written. Nothing about their results is claimed here.
+
+One thing about how they are run is said now, because it changes what they can show. The two brief runs began with limits of ours, 12 and 16 tries a turn, set to save requests of the plan's allowance. From about 01:05 UTC every request timed out. At 01:42 UTC both runs were stopped by hand and continued from their job stores with the library's default of 60 tries a turn: the smaller limits would have ended the jobs while the Portal was still down. The `oss-20b` job had its plan saved from 01:05 UTC and kept it across the stop; the worker that took the job over went on with the next turn. The plain script has no such limit to raise: it ends at its first failed request.
 
 ## What this does and does not show
 
