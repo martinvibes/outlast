@@ -1,6 +1,6 @@
 # DoraHacks BUIDL page
 
-Created by the owner on 2026-12-19 from the text below, set as headed sections, with a tech-stack line and a list of where to find what the hackathon asks for added. The pull-request line was left out: that pull request is not open yet.
+Created by the owner on 2026-12-19 from the text below, set as headed sections, with a tech-stack line and a list of where to find what the hackathon asks for added. The pull-request line was left out: the pull request was opened afterwards, https://github.com/cortensor/community-projects/pull/291
 
 **Name**
 
@@ -36,7 +36,7 @@ Durable agent jobs for the OpenMinion Python SDK, for a network where an answer 
 
 - Repository: https://github.com/martinvibes/outlast
 - What we learned: WHAT_WE_LEARNED.md, BUILDING_BLOCKS_TESTED.md and SDK_WORKFLOW.md in the repository
-- Pull request to cortensor/community-projects: <!-- add the link -->
+- Pull request to cortensor/community-projects: https://github.com/cortensor/community-projects/pull/291
 - Demo video (2 min 12 s): https://youtu.be/M0lx5_K_IOs
 
 ---

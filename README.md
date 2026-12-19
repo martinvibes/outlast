@@ -30,6 +30,7 @@ Built with the OpenMinion 0.1 Python SDK (`openminion==0.1.27`, Python 3.12) for
 
 - **Demo video:** https://youtu.be/M0lx5_K_IOs (2 min 12 s). The same file is in the repository, [docs/demo/outlast-demo.mp4](docs/demo/outlast-demo.mp4), and [docs/demo/README.md](docs/demo/README.md) says where each claim in it comes from
 - **Run it:** `uv sync && make demo`, about 30 seconds, no key, no network ([below](#run-it))
+- **Hackathon entry:** pull request [cortensor/community-projects#291](https://github.com/cortensor/community-projects/pull/291)
 - **Licence:** MIT
 
 > Offline and live results are kept apart on this page, and each one links to its data.
