@@ -54,6 +54,7 @@ _SHAPE = (
     "report: write 4.9k as 4900 and 50k as 50000. Leave out a field the report does not state. "
     'If the report states no farm event, reply {"events": []}.'
 )
+_REPLY_WITH = 'Answer with one JSON object only, the events this report states: {"events": [{"kind": ..., ...}]}'
 READER = (
     "You read daily reports sent by the staff of a poultry farm in Nigeria. They are written in "
     "English or Nigerian Pidgin. Turn the report into the events it states. " + _SHAPE
@@ -70,8 +71,9 @@ _TASK = {"read": "read", "second_read": "second reading"}
 
 def message_for(step_name: str, text: str) -> str:
     """What the agent is sent for one turn. The task line lets a stand-in model tell the
-    two readings apart; a real model reads the report below it."""
-    return f"Task: {_TASK[step_name]}.\nReport:\n{text}\nEnd of report."
+    two readings apart; a real model reads the report below it. The last line says what
+    to answer with: it is the last thing the model reads."""
+    return f"Task: {_TASK[step_name]}.\nReport:\n{text}\nEnd of report.\n{_REPLY_WITH}"
 
 
 def agent_for(step_name: str, *, session_id: str, fallback: bool = False) -> Callable[..., Agent]:
@@ -114,7 +116,8 @@ def _reading(ctx: Any, timeout: float) -> dict:
     turn = ctx.agent_turn(
         agent_for(name, session_id=_session(ctx.job_key, name, ctx.attempt)),
         message_for(name, text),
-        # From the third reply that fails validation, an untyped agent and a lenient reader.
+        # A reply the typed agent refuses is read by `read_draft` at once. From the third
+        # reading that cannot be used, an untyped agent is asked instead.
         fallback_factory=agent_for(name, session_id=_session(ctx.job_key, name, ctx.attempt), fallback=True),
         parse_fallback=read_draft,
         timeout_seconds=timeout,
@@ -127,8 +130,8 @@ def _reading(ctx: Any, timeout: float) -> dict:
             raise OutputInvalid(f"the reply is not a reading: {exc}") from exc
     draft = tidy(output)
     wrong = problems(draft)
-    if wrong and name == "read" and turn.used_fallback:
-        # The third reading, this one by the lenient reader, and a detail is still missing.
+    if wrong and name == "read" and ctx.validation_failures >= 2:
+        # The third reading, and a detail is still missing.
         # The report does not say it: asking again would spend the whole budget and leave
         # the job dead. End it with the reason, so the staff member can send the detail.
         raise Reject("the reading is incomplete after three tries: " + "; ".join(wrong))

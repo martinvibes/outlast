@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from examples.farmhand.accuracy import measure, render
@@ -52,6 +54,38 @@ def test_wrong_readings_are_counted_and_split_by_whether_code_alone_would_stop_t
     assert rows["m21"]["outcome"] == "different" and rows["m21"]["stopped_by_code"] is False
     assert rows["m03"]["outcome"] == "no_answer" and rows["m03"]["error_type"] == "ProviderError"
     assert rows["m03"]["tries"] == 4 and rows["m01"]["tries"] == 1
+
+
+def test_readings_written_as_openminions_respond_arguments_are_measured_as_readings(stub):
+    """Otherwise the page would measure how OpenMinion hands the reply back, not how the
+    model reads: the envelope validates as a reading with no events."""
+    base = reader(FIXTURES)
+
+    def script(body: dict) -> StubReply:
+        reply = base(body)
+        if request_kind(body) != "entry" or not reply.content:
+            return reply
+        return StubReply(content=json.dumps({"answer": reply.content, "freshness": "local_only"}))
+
+    stub.script = script
+    report = measure(PROFILES["stub"], limit=4)
+    assert (report["messages"], report["exact"], report["different"], report["no_answer"]) == (4, 4, 0, 0)
+    assert all(row["tries"] == 1 for row in report["rows"])
+
+
+def test_rows_are_saved_as_they_are_measured_and_a_second_run_reads_only_the_rest(stub, tmp_path):
+    """A live run of 30 messages takes hours. One that is stopped keeps what it measured."""
+    stub.script = reader(FIXTURES)
+    saved = tmp_path / "rows.jsonl"
+    measure(PROFILES["stub"], limit=2, rows_path=saved)
+    assert [json.loads(line)["id"] for line in saved.read_text().splitlines()] == ["m01", "m02"]
+    saved.write_text(saved.read_text() + '{"id": "m03", "outcome": "exa')  # a line torn by a kill
+    asked_before = sum(request_kind(body) == "entry" for body in stub.requests)
+
+    report = measure(PROFILES["stub"], limit=4, rows_path=saved)
+    assert sum(request_kind(body) == "entry" for body in stub.requests) - asked_before == 2  # m03 and m04 only
+    assert [row["id"] for row in report["rows"]] == ["m01", "m02", "m03", "m04"] and report["exact"] == 4
+    assert [json.loads(line)["id"] for line in saved.read_text().splitlines()] == ["m01", "m02", "m03", "m04"]
 
 
 def test_a_limit_reads_only_the_first_messages(stub):
@@ -150,3 +184,8 @@ def test_a_live_measurement_goes_through_the_relay_and_keeps_to_the_allowance(st
     for path in out.rglob("*"):
         if path.is_file():
             assert key.encode() not in path.read_bytes(), path
+    # The rows are kept in the folder: the same command goes on where a stopped run was.
+    assert [json.loads(line)["id"] for line in (out / "rows.jsonl").read_text().splitlines()] == ["m01", "m02", "m03"]
+    again = measure_live(PROFILES["portal"], out, limit=3, upstream=stub.url, quota=quota)
+    assert again["exact"] == 3
+    assert len((out / "relay.jsonl").read_text().splitlines()) == len(requests)  # nothing was asked again

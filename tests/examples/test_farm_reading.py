@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from examples.farmhand.reading import (
@@ -119,6 +121,39 @@ def test_a_reading_is_read_from_a_reply_with_words_around_it():
     assert read_draft('[{"kind": "feed", "bags": 4}]') == draft({"kind": "feed", "bags": 4})  # a bare list
     with pytest.raises(ValueError):
         read_draft("I could not read that.")
+
+
+def test_a_reading_inside_openminions_answer_envelope_is_read():
+    """oss-20b on Cortensor's Portal writes the arguments of OpenMinion's respond call as
+    its visible reply. The reading is the answer inside."""
+    feed = draft({"kind": "feed", "bags": 4})
+    inside = json.dumps({"answer": json.dumps({"events": [{"kind": "feed", "bags": 4}]}), "freshness": "local_only"})
+    assert read_draft(f"openminion: {inside}") == feed
+    assert read_draft('{"answer": {"events": [{"kind": "feed", "bags": 4}]}, "freshness": "none"}') == feed
+    assert read_draft(json.dumps({"answer": '[{"kind": "feed", "bags": 4}]'})) == feed
+    assert read_draft('I think: {"events": [{"kind": "x"}]}. So: {"events": [{"kind": "feed", "bags": 4}]}') == feed
+
+
+@pytest.mark.parametrize("reply", [
+    '{"answer": "Four bags of feed were used.", "freshness": "none"}',
+    '{"status": "ok"}',
+    '{"event": {"kind": "feed", "bags": 4}}',
+    '{"kind": "feed", "bags": 4}',
+])
+def test_an_object_without_a_list_of_events_is_not_a_report_that_states_nothing(reply):
+    """The fault this guards against: the envelope, or any other object, taken for a
+    reading with no events, so that a report with events in it is turned away as empty."""
+    with pytest.raises(ValueError):
+        read_draft(reply)
+
+
+def test_a_reading_must_say_its_events_and_nothing_else_at_the_top():
+    assert read_draft('{"events": []}') == ReportDraft(events=[])
+    for other in ({}, {"answer": "x", "freshness": "none"}, {"events": [], "answer": "x"}):
+        with pytest.raises(ValueError):
+            ReportDraft.model_validate(other)
+    # The lenient reader keeps the events and drops what else a model wrote beside them.
+    assert read_draft('{"events": [{"kind": "feed", "bags": 4}], "note": "done"}') == draft({"kind": "feed", "bags": 4})
 
 
 def test_an_event_is_described_in_a_line_a_person_can_check():

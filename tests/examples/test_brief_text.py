@@ -6,6 +6,9 @@ between the plain script and the durable job cannot come from them.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 from examples.long_brief.brief import (
@@ -24,6 +27,11 @@ from examples.long_brief.brief import (
 )
 from examples.long_brief.competent import step_of
 from outlast.errors import OutputInvalid, classify
+
+# What oss-20b answered on Cortensor's Portal, as OpenMinion handed it back.
+PORTAL = {reply["id"]: reply["text"]
+          for reply in json.loads((Path(__file__).parent / "portal_replies.json").read_text())["replies"]}
+HENS = "How many hours of light laying hens need, and what happens when they get fewer"
 
 WORDS = "Birds drink about twice what they eat, so a dry drinker shows up in the egg count within two days. " * 2
 DONE = {
@@ -65,10 +73,85 @@ def test_the_check_is_given_the_whole_draft():
         assert part in message
 
 
-def test_answer_text_removes_only_the_speaker_prefix():
+def test_the_shape_of_the_reply_is_the_last_thing_a_typed_turn_is_told():
+    """OpenMinion puts about 17,000 characters of its own before the agent's instructions,
+    and oss-20b on the Portal then lost sight of them. The message ends with the shape."""
+    assert '{"title": ' in message_for("plan", "Clean water", DONE).splitlines()[-1]
+    assert '{"verdict": ' in message_for("check", "Clean water", DONE).splitlines()[-1]
+
+
+def test_the_check_is_told_after_the_brief_not_to_write_it_again():
+    message = message_for("check", "Clean water", DONE)
+    assert message.index("Third section text.") < message.index("Do not rewrite the brief")
+
+
+def test_answer_text_removes_the_speaker_prefix():
     assert answer_text("openminion: Layers need light.") == "Layers need light."
     assert answer_text("  openminion: Layers need light.\n") == "Layers need light."
     assert answer_text("Light: sixteen hours.") == "Light: sixteen hours."
+
+
+def test_answer_text_takes_the_answer_out_of_openminions_envelope():
+    reply = 'openminion: {"answer": "Layers need light.", "freshness": "local_only"}'
+    assert answer_text(reply) == "Layers need light."
+    section = " ".join(["word"] * MIN_SECTION_WORDS)
+    wrapped = json.dumps({"answer": section, "freshness": "none"})
+    assert result_of("section_1", "Clean water", DONE, None, f"openminion: {wrapped}")["text"] == section
+
+
+def test_the_plans_oss_20b_gave_on_the_portal_are_read():
+    assert read_plan(PORTAL["plan-1-b76d8c82"], topic=HENS) == Plan(
+        title="Optimal Lighting for Laying Hens, and Consequences of Shorter Photoperiods",
+        sections=["Recommended Light Duration for Egg‑Laying Performance",
+                  "Immediate Effects of Reduced Lighting during a Day",
+                  "Long‑Term Repercussions and Mitigation Strategies"],
+    )
+    assert read_plan(PORTAL["plan-2-26e4881b"], topic=HENS) == Plan(
+        title="Lighting Your Laying Hens: How Many Hours of Light Do They Need and Why It Matters",
+        sections=["Daily Lighting Requirements for Laying Hens",
+                  "Short‑Day Effects on Egg Production and Health",
+                  "Managing Light Deficiency in Commercial and Backyard Settings"],
+    )
+    assert read_plan(PORTAL["plan-1-678423a1"], topic=HENS) == Plan(
+        title="Light Management for Laying Hens: Optimal Hours and Consequences of Dim Conditions",
+        sections=["Recommended Daily Light Hours for Laying Performance",
+                  "Impact on Egg Production and Health When Light Is Reduced",
+                  "Managing Lighting to Maintain Optimal Hatching Success"],
+    )
+    assert read_plan(PORTAL["plan-1-fa0b6a42"], topic=HENS) == Plan(
+        title="Optimal Lighting for Laying Hens: Hours, Needs, and Consequences of Insufficient Light",
+        sections=["Daily Light Requirements for Modern Laying Hens",
+                  "Effect of Reduced Light on Egg Production and Health",
+                  "Managing Light to Maintain Brood Success"],
+    )
+
+
+def test_a_sketch_of_the_shape_is_not_taken_for_the_plan():
+    """The pilot's fault: the model thought aloud, sketched the shape with dots for
+    values, and then gave the plan. The reader took the sketch, and three sections were
+    written under the heading "..."."""
+    assert read_plan(PORTAL["plan-4-ee05852a"], topic=HENS) == Plan(
+        title="Optimal Lighting for Laying Hens: Hours, Benefits, and Risks of Reduced Light",
+        sections=["Recommended Daily Light Exposure for Laying Hens",
+                  "Effects of Adequate vs Insufficient Light on Egg Production and Health",
+                  "Practical Strategies to Mitigate Reduced Light Conditions"],
+    )
+    for sketch in ('{"title": "...", "sections": ["...", "...", "..."]}',
+                   '{"title": "<title of the brief>", "sections": ["<heading 1>", "<heading 2>", "<heading 3>"]}',
+                   '{"title": "Light", "sections": ["Hours of light", "…", "3"]}'):
+        with pytest.raises(ValueError):
+            read_plan(sketch, topic=HENS)
+
+
+@pytest.mark.parametrize("reply", ["plan-1-57ee89af", "check-2-6736dd25"])
+def test_a_reply_from_the_portal_with_no_plan_in_it_is_refused(reply):
+    with pytest.raises(ValueError):
+        read_plan(PORTAL[reply], topic=HENS)
+
+
+def test_a_list_without_a_title_line_is_no_plan():
+    with pytest.raises(ValueError):
+        read_plan("We need to:\n1. think about hens\n2. write the plan\n3. respond to the user", topic=HENS)
 
 
 def test_a_plan_is_read_out_of_a_reply_with_words_around_it():
@@ -105,10 +188,26 @@ def test_a_check_is_read_whatever_the_case_or_the_name_of_its_fields():
     assert read_check('{"verdict": "pass"}') == Check(verdict="pass", notes="")
 
 
-@pytest.mark.parametrize("reply", ['{"verdict": "maybe"}', "Looks good to me.", '{"notes": "fine"}'])
+@pytest.mark.parametrize("reply", ['{"verdict": "maybe"}', "Looks good to me.", '{"notes": "fine"}',
+                                   'The verdict: "pass" or "revise"?', PORTAL["check-2-6736dd25"]])
 def test_a_check_that_gives_no_verdict_is_refused(reply):
     with pytest.raises(ValueError):
         read_check(reply)
+
+
+def test_a_check_in_openminions_envelope_or_in_words_is_read():
+    inside = json.dumps({"answer": json.dumps({"verdict": "pass", "notes": "fine"}), "freshness": "none"})
+    assert read_check(f"openminion: {inside}") == Check(verdict="pass", notes="fine")
+    as_object = '{"answer": {"verdict": "revise", "notes": "Section 2 repeats section 1."}, "freshness": "none"}'
+    assert read_check(as_object) == Check(verdict="revise", notes="Section 2 repeats section 1.")
+    in_words = json.dumps({"answer": "**Verdict:** pass. Every section is on its heading.", "freshness": "none"})
+    assert read_check(in_words).verdict == "pass"
+    assert read_check("Verdict: revise\nSection 3 contradicts section 1.").verdict == "revise"
+
+
+def test_the_first_object_that_gives_a_verdict_is_the_check():
+    reply = 'I should answer {"verdict": ...}. {"answer": "{\\"verdict\\": \\"pass\\"}"}'
+    assert read_check(reply) == Check(verdict="pass", notes="")
 
 
 def test_a_section_loses_a_repeated_heading_line_and_nothing_else():

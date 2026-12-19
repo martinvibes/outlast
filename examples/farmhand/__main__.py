@@ -86,7 +86,9 @@ def measure_live(profile, out: Path, *, limit: int | None = None, upstream: str 
 
     Requests pass through the counting relay (out/relay.jsonl), and when the provider has
     a request allowance (`quota`) every try first waits for room in it. `upstream` sends
-    the requests to that base URL in place of the profile's.
+    the requests to that base URL in place of the profile's. Every row is saved in
+    out/rows.jsonl as it is measured: the same command with the same folder goes on from
+    where a stopped run was.
     """
     from examples.farmhand.accuracy import measure
     from examples.long_brief.brief import TURN_REQUESTS
@@ -99,7 +101,7 @@ def measure_live(profile, out: Path, *, limit: int | None = None, upstream: str 
         before = {name: os.environ.get(name) for name in env}
         os.environ.update(env)
         try:
-            return measure(profile, limit=limit,
+            return measure(profile, limit=limit, rows_path=out / "rows.jsonl",
                            before_turn=(lambda: quota.wait(TURN_REQUESTS)) if quota is not None else None)
         finally:
             for name, value in before.items():

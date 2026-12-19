@@ -13,9 +13,9 @@ import re
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict
 
-from outlast.agent_turn import extract_json
+from outlast.agent_turn import json_candidates
 
 KINDS = ("mortality", "feed", "collection", "sale", "payment")
 NUMBER_FIELDS = ("pen", "count", "bags", "crates", "unit_price", "amount")
@@ -50,7 +50,13 @@ class Event(BaseModel):
 
 
 class ReportDraft(BaseModel):
-    events: list[Event] = Field(default_factory=list)
+    """What a report states. The events must be given and nothing may stand beside them, so
+    that an object of another kind is refused and not taken for a report that states
+    nothing. OpenMinion's answer envelope is such an object."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    events: list[Event]
 
 
 def canonical(event: Event) -> Event:
@@ -68,16 +74,22 @@ def tidy(draft: ReportDraft) -> ReportDraft:
 
 
 def read_draft(text: str) -> ReportDraft:
-    """A reading from a reply that is not typed: the first JSON in it, as events.
+    """A reading from a reply that is not typed, or that the typed agent refused: the first
+    list of events in it, bare or under "events", inside other text or inside OpenMinion's
+    answer envelope. What else a model wrote beside the events is dropped.
 
-    Raises ValueError when the reply holds no JSON or the JSON is not a list of events.
+    Raises ValueError when the reply holds no list of events.
     """
-    data = extract_json(text)
-    if isinstance(data, list):
-        data = {"events": data}
-    if not isinstance(data, dict):
-        raise ValueError("the reply is not a list of events")
-    return tidy(ReportDraft.model_validate(data))
+    problem: ValueError | None = None
+    for data in json_candidates(text):
+        events = data.get("events") if isinstance(data, dict) else data
+        if not isinstance(events, list):
+            continue
+        try:
+            return tidy(ReportDraft(events=events))
+        except ValueError as exc:
+            problem = problem or exc
+    raise ValueError(str(problem) if problem else "the reply holds no list of events")
 
 
 def problems(draft: ReportDraft) -> list[str]:

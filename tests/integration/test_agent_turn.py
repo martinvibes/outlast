@@ -130,6 +130,48 @@ def test_third_validation_failure_uses_fallback(bench, stub):
     assert (row.attempts, row.validation_failures) == (3, 2)
 
 
+def test_a_reply_refused_for_its_shape_is_read_by_the_lenient_reader_in_the_same_attempt(bench, stub):
+    """What oss-20b did on Cortensor's Portal: the arguments of OpenMinion's respond call,
+    written as the visible reply. The typed agent refuses it; the answer is inside."""
+    stub.script = lambda body: StubReply(content='{"answer": "{\\"word\\": \\"hi\\"}", "freshness": "none"}')
+
+    @workflow("wf", registry=bench.registry)
+    class Flow:
+        @step(kind="model")
+        def read(ctx):
+            turn = ctx.agent_turn(
+                typed_agent, "say hi", timeout_seconds=60,
+                fallback_factory=fallback_agent,
+                parse_fallback=lambda text: Echo.model_validate(extract_json(text)),
+            )
+            return {"word": turn.output.word, "fallback": turn.used_fallback, "text": turn.text}
+
+    bench.start()
+    bench.submit()
+    job = bench.wait("k1", "DONE", timeout=30)
+    assert job.result["word"] == "hi" and job.result["fallback"] is True
+    assert job.result["text"].endswith('"freshness": "none"}')  # the reply as it came
+    row = bench.store.steps("k1")[0]
+    assert (row.attempts, row.validation_failures) == (1, 0)
+    [event] = [e for e in bench.store.events(job_key="k1") if e.kind == "agent_turn"]
+    assert event.data["ok"] is True and event.data["used_fallback"] is True
+
+
+def test_a_refused_reply_is_left_refused_when_no_reader_was_given(bench, stub):
+    stub.script = lambda body: StubReply(content='{"answer": "{\\"word\\": \\"hi\\"}", "freshness": "none"}')
+
+    @workflow("wf", registry=bench.registry)
+    class Flow:
+        @step(kind="model", max_attempts=1)
+        def read(ctx):
+            return ctx.agent_turn(typed_agent, "say hi", timeout_seconds=60).output
+
+    bench.start()
+    bench.submit()
+    job = bench.wait("k1", "DEAD", timeout=30)
+    assert job.error["type"] == "AgentOutputValidationError"
+
+
 def test_fallback_that_cannot_be_parsed_counts_as_a_validation_failure(bench, stub):
     stub.script = lambda body: StubReply(content="never any JSON")
 

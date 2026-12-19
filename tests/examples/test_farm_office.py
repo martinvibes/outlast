@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from examples.farmhand import ledger
-from examples.farmhand.office import METHOD, STEPS, register
+from examples.farmhand.office import METHOD, STEPS, message_for, register
 from examples.farmhand.reading import load_fixtures
 from examples.farmhand.standin import reader, task_of
 from outlast.testing.stub_model import StubReply, request_kind
@@ -57,6 +59,16 @@ def readings(stub) -> list[str | None]:
 
 def attempts(bench, key: str = "tg:7:1") -> dict[str, int]:
     return {row.name: row.attempts for row in bench.store.steps(key)}
+
+
+def test_the_shape_of_the_reply_is_the_last_thing_a_reader_is_told():
+    """OpenMinion puts about 17,000 characters of its own before the agent's instructions;
+    the message ends with the shape, after the report."""
+    for name in ("read", "second_read"):
+        message = message_for(name, "we use 4 bag feed")
+        assert message.index("we use 4 bag feed") < message.index("End of report.")
+        assert '{"events": [' in message.splitlines()[-1]
+        assert task_of({"messages": [{"role": "user", "content": message}]}) == (name, "we use 4 bag feed")
 
 
 def test_an_ordinary_report_is_read_twice_and_recorded_once(stub, bench):
@@ -204,6 +216,41 @@ def test_a_report_that_leaves_out_a_detail_is_refused_with_what_is_missing(stub,
     assert job.error == {"type": "Reject", "reason": "the reading is incomplete after three tries: sale needs unit_price"}
     assert attempts(bench) == {"read": 3} and rows(bench) == []
     assert readings(stub) == ["read", "read", "read"]
+
+
+def enveloped(base):
+    """`base`, with every answer written as the arguments of OpenMinion's respond call in
+    the visible reply: what oss-20b did on Cortensor's Portal in most turns."""
+
+    def script(body: dict) -> StubReply:
+        reply = base(body)
+        if request_kind(body) != "entry" or reply.status != 200 or not reply.content:
+            return reply
+        return StubReply(content=json.dumps({"answer": reply.content, "freshness": "local_only"}))
+
+    return script
+
+
+def test_a_reading_written_as_openminions_respond_arguments_is_read_at_the_first_try(stub, bench):
+    stub.script = enveloped(reader(FIXTURES))
+    job = run_job(bench, TEXT["m02"])  # "Pen 1: 2 birds dead this morning. Collected 58 crates."
+    assert job.state == "DONE", job.error
+    assert rows(bench) == [
+        ("tg:7:1", 0, "mortality", 1, 2, None, None, None, None, "agree"),
+        ("tg:7:1", 1, "collection", 1, 58, None, None, None, None, "agree"),
+    ]
+    assert attempts(bench)["read"] == 1 and attempts(bench)["second_read"] == 1
+    assert readings(stub) == ["read", "second_read"]
+
+
+def test_an_incomplete_reading_inside_the_envelope_is_still_asked_for_three_times(stub, bench):
+    text = "Sold 30 crates to Chinedu, he will pay tomorrow"
+    half = [{"kind": "sale", "crates": 30, "customer": "Chinedu", "paid": False}]
+    stub.script = enveloped(reader(FIXTURES, first={text: half}, second={text: half}))
+    job = run_job(bench, text)
+    assert job.state == "REJECTED", job.error
+    assert job.error == {"type": "Reject", "reason": "the reading is incomplete after three tries: sale needs unit_price"}
+    assert attempts(bench) == {"read": 3} and rows(bench) == []
 
 
 def test_a_second_reading_that_stays_incomplete_does_not_refuse_a_complete_first_one(stub, bench):

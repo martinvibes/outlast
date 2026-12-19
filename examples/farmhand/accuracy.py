@@ -10,9 +10,11 @@ customer that is not in the message) or whether only a second reading or the own
 
 from __future__ import annotations
 
+import json
 import time
 import uuid
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from examples.farmhand.office import agent_for, message_for
@@ -26,22 +28,49 @@ from examples.farmhand.reading import (
     tidy,
     ungrounded,
 )
+from outlast.agent_turn import refused_reply
 from outlast.redact import scrub
 from outlast.testing.quota import waited_words
 
 
 def _read(text: str, fixture_id: str, timeout: float) -> ReportDraft:
     session = f"accuracy-{fixture_id}-{uuid.uuid4().hex[:8]}"
-    with agent_for("read", session_id=session)() as agent:
-        result = agent.run(message_for("read", text), timeout_seconds=timeout)
+    try:
+        with agent_for("read", session_id=session)() as agent:
+            result = agent.run(message_for("read", text), timeout_seconds=timeout)
+    except Exception as refusal:
+        # A reply the typed agent refused for its shape gets the reading the office gives it.
+        raw = refused_reply(refusal)
+        if raw is None:
+            raise
+        try:
+            return read_draft(raw)
+        except ValueError:
+            raise refusal from None
     output = result.output
     if isinstance(output, ReportDraft):
         return tidy(output)
     return read_draft(result.text) if output is None else tidy(ReportDraft.model_validate(output))
 
 
+def _saved_rows(path: Path | None) -> dict[str, dict]:
+    """The rows an earlier, unfinished run saved, by message id. A last line torn by a kill
+    is left out, and that message is read again."""
+    rows: dict[str, dict] = {}
+    if path is None or not path.exists():
+        return rows
+    text = path.read_text()
+    whole = text[: text.rfind("\n") + 1]
+    if whole != text:
+        path.write_text(whole)
+    for line in whole.splitlines():
+        row = json.loads(line)
+        rows[row["id"]] = row
+    return rows
+
+
 def measure(profile: Any, *, limit: int | None = None, tries: int = 4, pause: float = 5.0,
-            before_turn: Callable[[], object] | None = None) -> dict:
+            before_turn: Callable[[], object] | None = None, rows_path: Path | None = None) -> dict:
     """Read the fixtures (the first `limit` of them) with the OpenMinion home the
     environment points at, and return the counts and one row per message.
 
@@ -50,10 +79,17 @@ def measure(profile: Any, *, limit: int | None = None, tries: int = 4, pause: fl
     is "no answer" only when every try failed. No error text is kept with a key in it.
 
     `before_turn` is called before every try; a run uses it to wait for room in the
-    provider's request allowance. The time it takes is left out of a row's seconds."""
+    provider's request allowance. The time it takes is left out of a row's seconds.
+
+    With `rows_path`, every row is appended to that file as soon as it is measured, and a
+    message whose row is already there is not read again: a run that was stopped goes on
+    from where it was when it is started again."""
     rows = []
-    waited_in_all = 0.0
+    saved = _saved_rows(rows_path)
     for fixture in load_fixtures()[:limit]:
+        if fixture["id"] in saved:
+            rows.append(saved[fixture["id"]])
+            continue
         expected = ReportDraft(events=[Event(**e) for e in fixture["events"]])
         row: dict[str, Any] = {"id": fixture["id"], "language": fixture["language"], "text": fixture["text"]}
         began = time.monotonic()
@@ -84,8 +120,11 @@ def measure(profile: Any, *, limit: int | None = None, tries: int = 4, pause: fl
                 stopped_by_code=bool(stops) if differ else None,
             )
         row["seconds"] = round(time.monotonic() - began - waited, 3)
-        waited_in_all += waited
+        row["quota_wait"] = round(waited, 3)
         rows.append(row)
+        if rows_path is not None:
+            with rows_path.open("a") as log:
+                log.write(json.dumps(row, ensure_ascii=False) + "\n")
     languages: dict[str, dict[str, int]] = {}
     for row in rows:
         counts = languages.setdefault(row["language"], {"messages": 0, "exact": 0})
@@ -104,7 +143,7 @@ def measure(profile: Any, *, limit: int | None = None, tries: int = 4, pause: fl
         "stopped_by_code": sum(1 for row in different if row["stopped_by_code"]),
         "not_stopped_by_code": sum(1 for row in different if not row["stopped_by_code"]),
         "by_language": dict(sorted(languages.items())),
-        "quota_wait_seconds": round(waited_in_all, 3),
+        "quota_wait_seconds": round(sum(row.get("quota_wait", 0.0) for row in rows), 3),
         "rows": rows,
     }
 

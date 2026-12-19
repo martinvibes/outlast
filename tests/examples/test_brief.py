@@ -3,6 +3,7 @@ model that answers each turn properly unless a test makes it fail."""
 
 from __future__ import annotations
 
+import json
 import time
 
 import pytest
@@ -101,22 +102,66 @@ def test_the_workflow_picks_up_after_failed_turns_without_repeating_finished_one
     assert asked.count("section_3") == 1 and asked.count("check") == 1
 
 
-def test_a_plan_with_too_many_headings_is_read_by_the_fallback_from_the_third_failure(stub, bench):
+def enveloped(base):
+    """`base`, with every answer written as the arguments of OpenMinion's respond call in
+    the visible reply: what oss-20b did on Cortensor's Portal in most turns."""
+
+    def script(body: dict) -> StubReply:
+        reply = base(body)
+        if request_kind(body) != "entry" or reply.status != 200 or not reply.content:
+            return reply
+        return StubReply(content=json.dumps({"answer": reply.content, "freshness": "local_only"}))
+
+    return script
+
+
+def test_a_plan_with_too_many_headings_is_read_at_once_the_same_in_both_ways(stub, bench):
     """OpenMinion does not send the output schema to the model (finding B7), so a model can
-    keep returning a shape that fails validation. The one-shot run ends there. The job
-    tries twice, then asks an untyped agent and reads the reply leniently."""
+    keep returning a shape the typed agent refuses. The refused reply is read by the
+    lenient reader in the same attempt, in the plain script as in the job: no request more."""
     four = '{"title": "Lighting for layers", "sections": ["Why", "How long", "Which lamps", "Costs"]}'
     stub.script = failing(competent(), "plan", reply=StubReply(content=four))
 
     out = run_one_shot(TOPICS[0], key="shot", timeout=60)
-    assert (out["ok"], out["turns_done"], out["error_type"]) == (False, 0, "AgentOutputValidationError")
+    assert (out["ok"], out["turns_done"], out["error_type"]) == (True, 5, None)
+    assert [heading for heading, _ in out["brief"]["sections"]] == ["Why", "How long", "Which lamps"]
 
     job = run_job(bench)
     assert job.state == "DONE", job.error
-    assert attempts(bench)["plan"] == 3
-    plan_turns = [e for e in bench.store.events(job_key="b1") if e.kind == "agent_turn" and e.step == "plan"]
-    assert plan_turns[-1].data["ok"] and plan_turns[-1].data["used_fallback"]
+    assert attempts(bench)["plan"] == 1
+    [plan_turn] = [e for e in bench.store.events(job_key="b1") if e.kind == "agent_turn" and e.step == "plan"]
+    assert plan_turn.data["ok"] and plan_turn.data["used_fallback"]
     assert bench.store.outputs("b1")["plan"]["sections"] == ["Why", "How long", "Which lamps"]
+    assert entries(stub).count("plan") == 2  # one request each: the plain script's and the job's
+
+
+def test_answers_written_as_openminions_respond_arguments_are_read_in_both_ways(stub, bench):
+    stub.script = enveloped(competent())
+
+    out = run_one_shot(TOPICS[0], key="shot", timeout=60)
+    assert (out["ok"], out["turns_done"], out["error_type"]) == (True, 5, None)
+    assert out["brief"]["verdict"] == "pass" and out["brief"]["title"] == TOPICS[0]
+    for _, text in out["brief"]["sections"]:
+        assert "freshness" not in text and not text.startswith("{")
+
+    job = run_job(bench)
+    assert job.state == "DONE", job.error
+    assert attempts(bench) == {name: 1 for name in (*STEPS, "save")}
+    body = bench.store.connection().execute("SELECT body FROM briefs").fetchone()[0]
+    assert "freshness" not in body and '"answer"' not in body
+
+
+def test_a_reply_no_reader_can_read_ends_the_plain_script_and_the_job_asks_again(stub, bench):
+    """One of the replies oss-20b gave to the plan turn on the Portal."""
+    stray = StubReply(content="We just need direct response.")
+    stub.script = failing(competent(), "plan", reply=stray)
+    out = run_one_shot(TOPICS[0], key="shot", timeout=60)
+    assert (out["ok"], out["turns_done"], out["error_type"]) == (False, 0, "AgentOutputValidationError")
+
+    stub.script = failing(competent(), "plan", when=lambda: attempts(bench).get("plan", 0) <= 1, reply=stray)
+    job = run_job(bench)
+    assert job.state == "DONE", job.error
+    assert attempts(bench)["plan"] == 2
 
 
 def test_a_turn_that_hangs_is_ended_and_tried_again(stub, bench):
