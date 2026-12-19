@@ -116,9 +116,52 @@ The run was started again from that commit, into a new folder. Each pass waits u
 
 ## Runs with the changed code
 
-Six briefs on `oss-20b`, started 2026-12-19 00:41 UTC from commit `4afe5a1`; one brief on `gemma4`, started 01:11 UTC; and the 30 farm messages from commit `97959fe`. They were not finished when this page was written. Nothing about their results is claimed here.
+Taken from the run folders at 06:16 UTC on 2026-12-19, while the runs were still going. None of them is finished, and no rate is worked out from them. Six briefs on `oss-20b` were started at 00:41 UTC from commit `4afe5a1`, and one brief on `gemma4` at 01:11 UTC. The records: [briefs-oss-20b](live-portal/briefs-oss-20b/), [brief-gemma4-2](live-portal/brief-gemma4-2/), [accuracy-second-stopped](live-portal/accuracy-second-stopped/), [accuracy-third](live-portal/accuracy-third/).
 
-One thing about how they are run is said now, because it changes what they can show. The two brief runs began with limits of ours, 12 and 16 tries a turn, set to save requests of the plan's allowance. From about 01:05 UTC every request timed out. At 01:42 UTC both runs were stopped by hand and continued from their job stores with the library's default of 60 tries a turn: the smaller limits would have ended the jobs while the Portal was still down. The `oss-20b` job had its plan saved from 01:05 UTC and kept it across the stop; the worker that took the job over went on with the next turn. The plain script has no such limit to raise: it ends at its first failed request.
+**The limits were raised in the outage.** The two brief runs began with limits of ours, 12 and 16 tries a turn, set to save requests of the plan's allowance. From about 01:05 UTC every request timed out. At 01:42 UTC both runs were stopped by hand and continued from their job stores with the library's default of 60 tries a turn: the smaller limits would have ended the jobs while the Portal was still down. The `oss-20b` job had its plan saved from 01:05 UTC and kept it across the stop; the worker that took the job over went on with the next turn. The plain script has no such limit to raise: it ends at its first failed turn.
+
+**Our own machine slept.** The laptop that ran everything ran its battery out. Its power log has "Entering Sleep state due to 'Low Power Sleep'" at 02:34:09 UTC, with the charge at 1 %, and a wake at 06:05:34 UTC ([machine-sleep.json](live-portal/machine-sleep.json)). Nothing was sent in those 3 hours 31 minutes. That is an outage of ours, not the Portal's. From 02:23 UTC, in the minutes before the sleep, the relay could not open a connection at all (`ConnectError`): no reply came from the Portal, and we count those lines as ours too.
+
+### The brief on `oss-20b`
+
+The job, `brief-001`, was accepted at 00:45:55 UTC. At 06:16 UTC it had three of its five turns saved and was on the fourth ([steps.json](live-portal/briefs-oss-20b/steps.json)). Only the first of the six briefs had been begun.
+
+| Turn | State | Tries | Saved (UTC) |
+|---|---|---:|---|
+| plan | done | 3 | 01:05:27 |
+| section_1 | done | 8 | 02:04:50 |
+| section_2 | done | 8 | 06:11:31 |
+| section_3 | running | 3 | |
+
+Its own log has 84 events: 22 tries started, 3 turns kept, 17 turns ended by a provider error ([events.jsonl](live-portal/briefs-oss-20b/events.jsonl)). Three things got in its way, and each time it went on from the last saved turn:
+
+- **The Portal's outage.** The six requests for section 1 that the relay recorded between 01:05 and 01:50 UTC all timed out (HTTP 504 after 437.4 to 439.6 seconds). The next, at 02:01:53 UTC, was answered in 90.5 seconds.
+- **The stop at 01:42 UTC.** The store's log has `lease_voided`, `duplicate_submit` and `claimed` at 01:42:38 UTC. One try of section 1 was in flight and was lost with the worker that was stopped. The worker that took the job over started with section 1. The plan was not asked for again: no try of `plan` starts after 01:05:27 UTC.
+- **Our machine's sleep.** The eighth try of section 2 began at 02:31:28 UTC, three minutes before the machine slept. Its request went out at 06:08:24 UTC, after the wake, and was answered in 121.1 seconds. The turn was saved at 06:11:31 UTC. The job was not started again for this, and neither saved turn was asked for again.
+
+What it saved is prose. Section 1 begins: "Optimal daily exposure hinges on a 16‑to‑18‑hour daylight regime, mimicking long summer days."
+
+**The plain script** made one request, at 00:41:43 UTC. The Portal answered it with HTTP 200 after 252.4 seconds, a reply of 569 bytes. OpenMinion found no usable answer in it and ended the turn with `EMPTY_PROVIDER_RESPONSE`. The script ended there: 0 turns kept, 1 try, 253.1 seconds ([results.jsonl](live-portal/briefs-oss-20b/results.jsonl)).
+
+**An HTTP 200 with no answer in it** is a fault the pilot did not show. It came three times in this run: to the plain script's one request, and to the job's first two tries of section 3 (HTTP 200 after 69.6 and 68.2 seconds, replies of 285 and 286 bytes). The job waited and tried again; the script had ended ([empty_replies.json](live-portal/briefs-oss-20b/empty_replies.json)). The relay keeps sizes and times, not the reply's text, so what those replies held is not known.
+
+**The follow-up request failed every time again.** Three were sent, one after each kept answer. All three were refused with HTTP 502 and the 203-byte reply, after 197.4, 86.5 and 66.0 seconds.
+
+### The brief on `gemma4`
+
+The plain script's one request timed out after 438.6 seconds (HTTP 504), and the script ended with 0 turns kept. The job was accepted at 01:18:25 UTC. At 06:16 UTC it did not have its plan and was on try 14. Of the 12 requests the relay recorded for it, eight timed out (HTTP 504 after 437.5 to 444.7 seconds, the last one sent at 06:08:18 UTC, after the wake), one was refused after 88.5 seconds with HTTP 502, "Model returned a function that was not advertised in this request." ([provider_errors.json](live-portal/brief-gemma4-2/provider_errors.json)), and three could not connect before our machine slept. No run of ours has kept a reply from `gemma4`.
+
+### The 30 farm messages
+
+Each message is read once and the reading is compared with the answer written down for it beforehand.
+
+**Second run, stopped** (commit `97959fe`, from 02:03 UTC). The first message was answered on the second try, in 167.5 seconds; the first try had timed out after 438.8 seconds. The reading differed from the expected one in one field: it put pen 3 on the feed, and the report names pen 3 for the dead birds only (the row's words: "feed pen: first reading 3, second reading None"). Code alone would not have stopped it (`stopped_by_code` is false): 3 is a number in the message. The fault was ours. The list of fields we had added to the message in `97959fe` had lost the words that a pen is given only if the report says which. They were put back in commit `a23bfc2`. The next eight messages are in the record as `no_answer`. Every request for them failed in the minutes before our machine slept (one got no reply, the rest could not connect), so they say nothing about the reader or the Portal. The run was stopped ([rows.jsonl](live-portal/accuracy-second-stopped/rows.jsonl)).
+
+**Third run, not finished** (commit `a23bfc2`, from 06:09 UTC). The same first message was read exactly, on the first try: the answer came in 83.8 seconds, the follow-up request was refused after 55.6 seconds, and the row took 140.6 seconds. At 06:16 UTC the record had that one row: 1 exact, 0 different, 0 without an answer, 29 messages not yet read ([rows.jsonl](live-portal/accuracy-third/rows.jsonl)).
+
+### The schema question, sent again
+
+Two of the three schema variants were sent again, at 02:04 and 02:12 UTC ([schema-variants-2](live-portal/probe/schema-variants-2/)). Both timed out, after 448.1 and 437.8 seconds. That makes five requests in all, and every one timed out. Which part of the schema the model gets wrong is still open.
 
 ## What this does and does not show
 

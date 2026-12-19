@@ -419,3 +419,144 @@ def test_the_three_schema_variants_differ_only_in_the_schema_and_all_timed_out()
         assert reply["status"] == 504 and "router_timeout" in reply["body"]
         seconds.append(reply["seconds"])
     assert f"All three timed out after {min(seconds):.1f} to {max(seconds):.1f} seconds" in page
+
+
+def test_the_portal_page_says_what_the_unfinished_brief_job_had_saved_and_what_got_in_its_way():
+    page = (ROOT / "docs/results/live-portal.md").read_text()
+    (job,) = json.loads((PORTAL / "briefs-oss-20b/steps.json").read_text())["jobs"]
+    assert (job["job"], job["state"]) == ("brief-001", "RUNNING")
+    for step in job["steps"]:
+        state = "done" if step["state"] == "DONE" else "running"
+        saved = step["finished"][11:19] + " " if step["finished"] else ""
+        assert f"| {step['step']} | {state} | {step['attempts']} | {saved}|" in page
+    first = job["steps"][1]["kept"]["text"].split(". ")[0] + "."
+    assert f'Section 1 begins: "{first}"' in page
+
+    events = _lines(PORTAL / "briefs-oss-20b/events.jsonl")
+    started = [event for event in events if event["kind"] == "step_started"]
+    turns = [event for event in events if event["kind"] == "agent_turn"]
+    kept = [event for event in turns if event["data"]["ok"]]
+    assert f"{len(events)} events: {len(started)} tries started, {len(kept)} turns kept, " \
+           f"{len(turns) - len(kept)} turns ended by a provider error" in page
+    # The plan was saved once and never begun again: not after the stop, not after the sleep.
+    plan_saved = next(event["at"] for event in events if event["kind"] == "step_done" and event["step"] == "plan")
+    assert not [event for event in started if event["step"] == "plan" and event["at"] > plan_saved]
+    assert f"no try of `plan` starts after {plan_saved[11:19]} UTC" in page
+    at_the_stop = [event["kind"] for event in events if event["at"] == "2026-12-19T01:42:38Z"]
+    assert at_the_stop[:3] == ["lease_voided", "duplicate_submit", "claimed"]
+    lost = {event["attempt"] for event in started if event["step"] == "section_1"} \
+        - {event["attempt"] for event in turns if event["step"] == "section_1"}
+    assert lost == {5}
+
+    relay = [line for line in _lines(PORTAL / "briefs-oss-20b/relay.jsonl") if line["label"] == "durable:brief-001"]
+    outage = sorted(line["seconds"] for line in relay if line["bytes_in"] == 44509 and line["status"] == 504)
+    assert len(outage) == 6
+    assert f"all timed out (HTTP 504 after {outage[0]:.1f} to {outage[-1]:.1f} seconds)" in page
+    answers = [line for line in relay if line["kind"] == "entry" and line["status"] == 200 and line["bytes_out"] > 500]
+    assert len(answers) == len(kept) == 3
+    assert f"was answered in {answers[1]['seconds']:.1f} seconds" in page
+    assert f"was answered in {answers[2]['seconds']:.1f} seconds" in page
+    follow_ups = [line for line in relay if line["kind"] == "freshness_classify"]
+    assert [(line["status"], line["bytes_out"]) for line in follow_ups] == [(502, 203)] * 3
+    a, b, c = (line["seconds"] for line in follow_ups)
+    assert f"the 203-byte reply, after {a:.1f}, {b:.1f} and {c:.1f} seconds" in page
+
+
+def test_the_portal_page_says_the_plain_script_ended_on_a_reply_with_no_answer_in_it():
+    page = (ROOT / "docs/results/live-portal.md").read_text()
+    (plain,) = _lines(PORTAL / "briefs-oss-20b/results.jsonl")
+    assert (plain["mode"], plain["ok"], plain["turns_ok"], plain["turn_attempts"]) == ("one_shot", False, 0, 1)
+    assert f"0 turns kept, 1 try, {plain['seconds']:.1f} seconds" in page
+    empty = json.loads((PORTAL / "briefs-oss-20b/empty_replies.json").read_text())["turns"]
+    assert [turn["turn"] for turn in empty] == ["brief-001-plan-1", "brief-001-section_3-1", "brief-001-section_3-2"]
+    assert [turn["relay_label"] for turn in empty] == ["one_shot:brief-001"] + ["durable:brief-001"] * 2
+    assert all(turn["http_status"] == 200 and turn["error_code"] == "EMPTY_PROVIDER_RESPONSE" for turn in empty)
+    assert f"HTTP 200 after {empty[0]['request_seconds']:.1f} seconds, a reply of {empty[0]['reply_bytes']} bytes" in page
+    assert f"(HTTP 200 after {empty[1]['request_seconds']:.1f} and {empty[2]['request_seconds']:.1f} seconds, " \
+           f"replies of {empty[1]['reply_bytes']} and {empty[2]['reply_bytes']} bytes)" in page
+    assert "`EMPTY_PROVIDER_RESPONSE`" in page
+
+
+def test_nothing_was_sent_while_our_own_machine_slept_and_the_page_calls_that_ours():
+    import datetime
+
+    page = (ROOT / "docs/results/live-portal.md").read_text()
+    sleep = json.loads((PORTAL / "machine-sleep.json").read_text())
+    assert "Low Power Sleep" in sleep["slept_line"] and "Charge:1%" in sleep["slept_line"]
+    slept, woke = (datetime.datetime.fromisoformat(sleep[key].replace("Z", "+00:00")).timestamp()
+                   for key in ("slept", "woke"))
+    assert woke - slept == pytest.approx(sleep["asleep_seconds"], abs=60)
+    hours, minutes = divmod(sleep["asleep_seconds"] // 60, 60)
+    assert f"{sleep['slept'][11:19]} UTC" in page and f"{sleep['woke'][11:19]} UTC" in page
+    assert f"{hours} hours {minutes} minutes" in page
+    assert "an outage of ours, not the Portal's" in page
+    for folder in ("briefs-oss-20b", "brief-gemma4-2", "accuracy-second-stopped", "accuracy-third"):
+        lines = _lines(PORTAL / folder / "relay.jsonl")
+        assert lines and not [line for line in lines if slept < line["at"] < woke], folder
+
+
+def test_the_portal_page_says_gemma4_had_given_no_reply_when_the_records_were_taken():
+    page = (ROOT / "docs/results/live-portal.md").read_text()
+    (job,) = json.loads((PORTAL / "brief-gemma4-2/steps.json").read_text())["jobs"]
+    (step,) = job["steps"]
+    assert (step["step"], step["state"]) == ("plan", "RUNNING")
+    assert f"did not have its plan and was on try {step['attempts']}" in page
+    relay = _lines(PORTAL / "brief-gemma4-2/relay.jsonl")
+    assert not [line for line in relay if line["status"] == 200]
+    (plain,) = [line for line in relay if line["label"].startswith("one_shot")]
+    assert plain["status"] == 504
+    assert f"one request timed out after {plain['seconds']:.1f} seconds (HTTP 504)" in page
+    sent = [line for line in relay if line["label"].startswith("durable")]
+    timed_out = sorted(line["seconds"] for line in sent if line["status"] == 504)
+    (refused,) = [line for line in sent if line["status"] == 502]
+    offline = [line for line in sent if line["error"] == "ConnectError"]
+    assert (len(sent), len(timed_out), len(offline)) == (12, 8, 3)
+    assert f"Of the {len(sent)} requests the relay recorded for it, eight timed out " \
+           f"(HTTP 504 after {timed_out[0]:.1f} to {timed_out[-1]:.1f} seconds" in page
+    assert f"one was refused after {refused['seconds']:.1f} seconds with HTTP 502" in page
+    text = "Model returned a function that was not advertised in this request."
+    kept = json.loads((PORTAL / "brief-gemma4-2/provider_errors.json").read_text())["errors"]
+    assert text in [error["text"] for error in kept] and f'"{text}"' in page
+
+
+def test_the_portal_page_says_how_the_first_farm_message_was_read_before_and_after_the_last_fix():
+    page = (ROOT / "docs/results/live-portal.md").read_text()
+    second = _lines(PORTAL / "accuracy-second-stopped/rows.jsonl")
+    m01 = second[0]
+    assert (m01["id"], m01["outcome"], m01["tries"], m01["stopped_by_code"]) == ("m01", "different", 2, False)
+    (difference,) = m01["differences"]
+    assert f'"{difference}"' in page
+    assert [row["outcome"] for row in second[1:]] == ["no_answer"] * 8
+    relay = _lines(PORTAL / "accuracy-second-stopped/relay.jsonl")
+    (answer,) = [line for line in relay if line["status"] == 200]
+    assert relay[0]["status"] == 504
+    assert f"answered on the second try, in {answer['seconds']:.1f} seconds; the first try had timed out " \
+           f"after {relay[0]['seconds']:.1f} seconds" in page
+    # Every request for the eight unanswered messages failed on our side: no reply from the Portal at all.
+    later = [line for line in relay if line["kind"] == "entry" and line["bytes_in"] != answer["bytes_in"]]
+    assert later and all(line["status"] is None for line in later)
+    assert sorted({line["error"] for line in later}) == ["ConnectError", "ReadTimeout"]
+    assert sum(line["error"] == "ReadTimeout" for line in later) == 1
+
+    (third,) = _lines(PORTAL / "accuracy-third/rows.jsonl")
+    assert (third["id"], third["outcome"], third["tries"]) == ("m01", "exact", 1)
+    answered, follow_up = _lines(PORTAL / "accuracy-third/relay.jsonl")
+    assert (answered["status"], follow_up["status"], follow_up["kind"]) == (200, 502, "freshness_classify")
+    assert f"the answer came in {answered['seconds']:.1f} seconds, the follow-up request was refused after " \
+           f"{follow_up['seconds']:.1f} seconds, and the row took {third['seconds']:.1f} seconds" in page
+    assert "1 exact, 0 different, 0 without an answer, 29 messages not yet read" in page
+    assert "commit `a23bfc2`" in page
+
+
+def test_the_two_schema_variants_sent_again_timed_out_too():
+    page = (ROOT / "docs/results/live-portal.md").read_text()
+    seconds = []
+    for name in ("relaxed", "inlined"):
+        again = PORTAL / f"probe/schema-variants-2/{name}_request.json"
+        assert json.loads(again.read_text()) == json.loads(
+            (PORTAL / f"probe/schema-variants/{name}_request.json").read_text()), name
+        reply = json.loads((PORTAL / f"probe/schema-variants-2/{name}_reply.json").read_text())
+        assert reply["status"] == 504 and "router_timeout" in reply["body"]
+        seconds.append(reply["seconds"])
+    assert f"Both timed out, after {seconds[0]:.1f} and {seconds[1]:.1f} seconds" in page
+    assert "five requests in all, and every one timed out" in page

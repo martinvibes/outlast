@@ -1,0 +1,62 @@
+{
+  "what": "What the job store kept of every step of every job of this run.",
+  "jobs": [
+    {
+      "job": "brief-001",
+      "state": "RUNNING",
+      "created": "2026-12-19T00:45:55Z",
+      "updated": "2026-12-19T06:13:59Z",
+      "steps": [
+        {
+          "step": "plan",
+          "state": "DONE",
+          "attempts": 3,
+          "validation_failures": 0,
+          "finished": "2026-12-19T01:05:27Z",
+          "kept": {
+            "sections": [
+              "Optimal Daily Light Exposure",
+              "Effects of Reduced Light on Production and Welfare",
+              "Strategies to Mitigate Light Shortages"
+            ],
+            "title": "Lighting Requirements for Laying Hens: Hours, Impacts, and Management"
+          }
+        },
+        {
+          "step": "section_1",
+          "state": "DONE",
+          "attempts": 8,
+          "validation_failures": 0,
+          "finished": "2026-12-19T02:04:50Z",
+          "kept": {
+            "heading": "Optimal Daily Light Exposure",
+            "text": "Optimal daily exposure hinges on a 16‑to‑18‑hour daylight regime, mimicking long summer days. This schedule supports circadian rhythms, maximizes egg‑laying rates, and ensures steady feed conversion. When hens receive fewer illuminated hours—especially beyond 10 h per day—laying frequency falls, yolk quality declines, and stress‑related behaviors, such as feather pecking, rise. Shorter light periods may also impair metabolic hormone regulation, causing irregular ovulation. Thus, maintaining a robust 16‑to‑18‑hour lighting window is essential for peak production and welfare."
+          }
+        },
+        {
+          "step": "section_2",
+          "state": "DONE",
+          "attempts": 8,
+          "validation_failures": 0,
+          "finished": "2026-12-19T06:11:31Z",
+          "kept": {
+            "heading": "Effects of Reduced Light on Production and Welfare",
+            "text": "Reduced illumination disrupts hens’ internal clocks, slowing the pace of the oviposition cycle and lowering day‑to‑day egg output. With light shortened to less than 10 hours, many flocks experience a 15–30 % drop in fertilization rate and increased variance in shell strength. Stress signs intensify: feather pecking, shuffling, and prolonged idle periods become more frequent, especially near the dusk‑dawn transition. Hormonal cues like melatonin surge, upsetting normal progesterone release, leading to irregular ovulation and higher rates of incomplete or failed eggs. Overall, production declines and welfare issues rise, compromising both farm efficiency and animal health."
+          }
+        },
+        {
+          "step": "section_3",
+          "state": "RUNNING",
+          "attempts": 3,
+          "validation_failures": 0,
+          "finished": null,
+          "last_error": {
+            "type": "ProviderError",
+            "message": "EMPTY_PROVIDER_RESPONSE: Provider returned no usable entry response after configured retries",
+            "kind": "transient"
+          }
+        }
+      ]
+    }
+  ]
+}

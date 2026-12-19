@@ -55,12 +55,14 @@ Exit 0 and `preflight: <model> is offered` means the key works and the model is 
 ## 2. The five-turn brief, as a plain script and as an Outlast job
 
 ```bash
-uv run python -m examples.long_brief --provider portal --runs 6 --budget 12 --out runs/long_brief/portal
-uv run python -m examples.long_brief --provider portal-gemma4 --runs 4 --budget 12 --out runs/long_brief/portal-gemma4
+uv run python -m examples.long_brief --provider portal --runs 6 --out runs/long_brief/portal
+uv run python -m examples.long_brief --provider portal-gemma4 --runs 4 --out runs/long_brief/portal-gemma4
 uv run python -m examples.long_brief --provider groq --runs 20 --out runs/long_brief/groq   # needs more than Groq's free plan
 ```
 
-`--runs` and `--budget` are sized to the allowance: `--budget 12` lets a turn of the job be tried 12 times (the default is 60), so one brief can cost at most 120 requests.
+`--runs` is sized to the allowance. Leave `--budget`, the number of times a turn of the job may be tried, at the library's default of 60. We began with `--budget 12` to save requests, and in the Portal's outage of 2026-12-19 that limit would have ended the job while the Portal was still down ([the page](../results/live-portal.md) says how the run was continued).
+
+- Keep the machine on mains power and awake for the whole run. Ours ran its battery out and slept for three and a half hours in the middle of one; on macOS `caffeinate -i` prevents idle sleep, not the sleep an empty battery forces. The job goes on from its saved turns after the wake, but the time is lost and requests in flight fail.
 
 - Live, two ways are run by default: `one_shot` (five turns in a row, the first failure ends it) and `durable` (the same five turns as an Outlast job). Add `--modes one_shot,restart,durable` to also run the restart loop; on a failing provider it makes many requests.
 - Every model request goes through a local counting relay, so the report's request counts, failure causes and request times are what was on the wire.

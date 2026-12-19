@@ -15,7 +15,7 @@
 | Farmhand: office workflow, ledger, demo with a kill | Built, tested; the demo runs in CI | `make demo`, [tests/examples](tests/examples) |
 | Findings about OpenMinion 0.1.27 | Eight reports and two notes of evidence for existing issues drafted, each with a reproduction and a canary | [WHAT_WE_LEARNED.md](WHAT_WE_LEARNED.md), [BUILDING_BLOCKS_TESTED.md](BUILDING_BLOCKS_TESTED.md), [UPSTREAM.md](UPSTREAM.md) |
 | Live runs: Groq | Tried. Groq's free plan refused all 57 requests as too large; the measurement cannot run there | [docs/results/live-groq.md](docs/results/live-groq.md) |
-| Live runs: Cortensor Portal | A pilot of one brief on `oss-20b`, which found two faults in how our code read a reply, and a first farm message, which found one in our prompt; all fixed. Runs on the corrected code were started during a disruption the Portal reported itself; the page says how far they got | [docs/results/live-portal.md](docs/results/live-portal.md), [docs/runbooks/live.md](docs/runbooks/live.md) |
+| Live runs: Cortensor Portal | A pilot of one brief on `oss-20b`, which found two faults in how our code read a reply, and a first farm message, which found one in our prompt; all fixed. Runs on the corrected code were started during a disruption the Portal reported itself and are not finished. At 06:16 UTC on 2026-12-19 the job had three of the five turns of its first brief saved, through the Portal's outage, a restart of its worker and a sleep of our own laptop; the plain script had ended at its first turn with nothing kept; one farm message of 30 had been read, exactly | [docs/results/live-portal.md](docs/results/live-portal.md), [docs/runbooks/live.md](docs/runbooks/live.md) |
 
 Tests: more than 600, all offline. The fast set and the demo run on Linux in CI for every push; the slow set (real processes, SIGKILL, two services) runs with `make test-all`.
 
@@ -39,7 +39,7 @@ Tests: more than 600, all offline. The fast set and the demo run on Linux in CI 
 - **An authentication error is tried again like any provider error**, because from here a wrong key cannot be told from a gateway that answers 401 under load. A wrong key therefore uses the step's whole budget before the job rests as dead. `--preflight` catches a wrong key before a run.
 - **The OpenMinion home grows** by about 380 KB per agent turn (snapshots and telemetry). Outlast does not delete OpenMinion's files; the runbook has a cleanup command.
 - **POSIX only.** File locks use `fcntl`; tested on macOS and Linux.
-- **Farmhand reads with a stand-in in the demo.** The stand-in answers from the fixtures. How the Portal's `oss-20b` read the 30 fixture messages is on the live page, as far as that run got.
+- **Farmhand reads with a stand-in in the demo.** The stand-in answers from the fixtures. How the Portal's `oss-20b` read the 30 fixture messages is on the live page, as far as that run got: at 06:16 UTC on 2026-12-19, one message, read exactly.
 - **No single command runs Farmhand against a real model.** The office service starts with `--provider`, and the accuracy command reads the 30 fixtures with a real model; a sender and an owner for the live office are the demo's code, not a command.
 - **A sale with no word on payment is recorded as paid** when the model reads it so; the fixtures always say.
 - **The demo shortens waits.** A failed turn is tried again after 0.3 to 2 seconds instead of 5 seconds to 5 minutes, and a job waiting for the owner is asked about every half second instead of every 10 minutes.
