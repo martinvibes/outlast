@@ -15,7 +15,7 @@ ROOT = Path(__file__).parents[2]
 DOCUMENTS = sorted(
     path
     for pattern in (
-        "*.md", "docs/results/*.md", "docs/upstream/*.md", "docs/runbooks/*.md", "examples/*/README.md",
+        "*.md", "docs/results/*.md", "docs/upstream/*.md", "docs/runbooks/*.md", "docs/demo/*.md", "examples/*/README.md",
     )
     for path in ROOT.glob(pattern)
 )
@@ -603,3 +603,24 @@ def test_the_two_schema_variants_sent_again_timed_out_too():
         seconds.append(reply["seconds"])
     assert f"Both timed out, after {seconds[0]:.1f} and {seconds[1]:.1f} seconds" in page
     assert "five requests in all, and every one timed out" in page
+
+
+def test_the_demo_video_is_in_the_repository_and_its_notes_say_what_the_records_say():
+    video = ROOT / "docs" / "demo" / "outlast-demo.mp4"
+    assert video.read_bytes()[4:8] == b"ftyp", "not an MP4 file"
+    assert video.stat().st_size > 1_000_000
+    notes = (ROOT / "docs" / "demo" / "README.md").read_text()
+    rows = [
+        json.loads(line)
+        for line in (ROOT / "docs/results/live-portal/briefs-oss-20b/results.jsonl").read_text().splitlines()
+        if line.strip()
+    ]
+    plain = next(row for row in rows if row["key"] == "brief-001" and row["mode"] == "one_shot")
+    job = next(row for row in rows if row["key"] == "brief-001" and row["mode"] == "durable")
+    assert (plain["turn_attempts"], plain["turns_ok"]) == (1, 0)
+    assert "the plain script made 1 request and kept 0 turns" in notes
+    assert job["ok"] and job["state"] == "DONE" and job["turns_ok"] == 5
+    assert "it finished the brief" in notes
+    readme = (ROOT / "README.md").read_text()
+    assert "(docs/demo/outlast-demo.mp4)" in readme and "(docs/demo/README.md)" in readme
+

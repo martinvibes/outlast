@@ -1,5 +1,7 @@
 # Demo video: shot list
 
+The film in [docs/demo/outlast-demo.mp4](docs/demo/outlast-demo.mp4) is a shorter cut of this list, made from one real run and the published records; [docs/demo/README.md](docs/demo/README.md) gives the source of each line. This list is for recording it by hand.
+
 About three minutes. Everything that runs on screen runs offline, so it can be recorded anywhere. Say plainly at the end what the live runs are: small.
 
 | Time | On screen | Say |

@@ -5,6 +5,8 @@
 [![ci](https://github.com/martinvibes/outlast/actions/workflows/ci.yml/badge.svg)](https://github.com/martinvibes/outlast/actions/workflows/ci.yml)
 Python 3.12 · `openminion==0.1.27` · MIT · entry for Cortensor Hackathon #5
 
+**Demo video, 2 minutes:** [docs/demo/outlast-demo.mp4](docs/demo/outlast-demo.mp4). What it shows, and where each claim in it comes from: [docs/demo/README.md](docs/demo/README.md).
+
 Cortensor's public Portal statistics for the week to 2026-12-17 show 54.0 % of 3,076 requests failing, and OpenMinion's `cortensor-portal` preset sends each request once, with no retry. If answers failed at that rate, a script that needs five in a row would finish about one run in eight (12.7 % by arithmetic on the week's hourly figures; 11 of 120 in our offline replay of them).
 
 **Our first live run corrected that picture.** For the three quarter hours it ran in, the Portal's statistics count 23 requests and 10 failures, and they are exactly our own 23. Every answer request was answered. Every failure was a second request that OpenMinion adds to each turn, refused with HTTP 502. So the public failure share is not the share of answers lost. Answers were lost in other ways: three of 13 came back empty, each took 69 to 145 seconds, and minutes later the Portal reported a disruption in which requests timed out after seven minutes. A script that needs five answers in a row is fragile on that, and a crash in the middle throws away the turns that had already answered.
@@ -22,6 +24,7 @@ Where to look, by what the hackathon asks for:
 | Asked for | Where |
 | --- | --- |
 | A working agent, shown running | `make demo`, below. CI runs it on every push |
+| A video, 1 to 5 minutes | [docs/demo/outlast-demo.mp4](docs/demo/outlast-demo.mp4) (2 min 12 s), with the source of each claim in [docs/demo/README.md](docs/demo/README.md) |
 | OpenMinion as a meaningful part of the runtime | [SDK_WORKFLOW.md](SDK_WORKFLOW.md) |
 | The building blocks tested, with bugs and rough edges | [BUILDING_BLOCKS_TESTED.md](BUILDING_BLOCKS_TESTED.md) |
 | What worked, what broke, what should improve | [WHAT_WE_LEARNED.md](WHAT_WE_LEARNED.md) |

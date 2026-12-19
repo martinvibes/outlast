@@ -20,7 +20,7 @@ Adds **Outlast** (`apps/outlast`): durable agent jobs for the OpenMinion 0.1 Pyt
 
 - Standalone repository: https://github.com/martinvibes/outlast
 - DoraHacks: Cortensor Hackathon #5 (#2418), BUIDL "Outlast" <!-- add the link -->
-- Demo video: `apps/outlast/docs/demo/outlast-demo.mp4` <!-- add once recorded -->
+- Demo video (2 min 12 s): https://github.com/martinvibes/outlast/blob/main/docs/demo/outlast-demo.mp4 (the claims in it, each with its record: `apps/outlast/docs/demo/README.md`)
 - SDK workflow: `apps/outlast/SDK_WORKFLOW.md`
 - Building blocks tested: `apps/outlast/BUILDING_BLOCKS_TESTED.md`
 - What we learned: `apps/outlast/WHAT_WE_LEARNED.md`
@@ -86,7 +86,7 @@ Each has a standalone reproduction in `docs/upstream/repro/` and a canary test t
 - [x] One useful, repeatable workflow (a staff report becomes ledger rows, exactly once)
 - [x] Public source repository, README with setup and run instructions
 - [x] Working example, one command, runs in CI
-- [ ] Demo video, 1 to 5 minutes
+- [x] Demo video, 2 minutes 12 seconds
 - [x] Building Blocks Tested and What We Learned notes
 - [x] More than 600 tests, MIT licence, STATUS.md, RELEASE.md, PROJECTS.yml
 
