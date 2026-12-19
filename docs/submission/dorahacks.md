@@ -1,6 +1,6 @@
 # DoraHacks BUIDL page
 
-Not created yet. Text to paste; add the links marked below.
+Created by the owner on 2026-12-19 from the text below, set as headed sections, with a tech-stack line and a list of where to find what the hackathon asks for added. The pull-request line was left out: that pull request is not open yet.
 
 **Name**
 
