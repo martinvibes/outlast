@@ -104,4 +104,4 @@ uv run python -m outlast.chaos --jobs 1000 --seeds 1,2,3 --steps 3 --provider re
 
 - Used the plain way (start a job, retry under the same key), stock A2A jobs finished 55.5 % of the work under these faults. Outlast finished all of it, with nothing lost, duplicated or wrong.
 - A careful hand-built layer on stock A2A jobs (`baseline2`) also finished all of it. Against that, Outlast's measured advantage is 20 % fewer model requests and a 38 % shorter 95th-percentile time to record. It is not a correctness advantage.
-- Nothing here is a measurement of Cortensor itself. The provider is a stand-in that replays Cortensor's public Portal statistics.
+- Nothing here is a measurement of Cortensor itself. The provider is a stand-in that replays Cortensor's public Portal statistics. A live run later showed that those statistics are not the rate at which answers are lost ([live-portal.md](live-portal.md)), so read this as behaviour at that failure rate, not as a forecast of the Portal.

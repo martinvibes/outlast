@@ -2,7 +2,7 @@
 
 **Maintainer:** @martinvibes
 **Current version:** v0.1.0 (2026-12-18)
-**Status:** Active. Built and tested offline. Not yet run against a live provider.
+**Status:** Active. Built and tested offline. First live runs made on 2026-12-18 and 19, small ones.
 
 ## Current state
 
@@ -13,21 +13,23 @@
 | Offline benchmark: 3,000 jobs, three seeds, four arms | Run once, published | [docs/results/chaos-offline.md](docs/results/chaos-offline.md) |
 | `long_brief`: a five-turn agent measured three ways | Run offline on three seeds, published | [docs/results/long-brief-offline.md](docs/results/long-brief-offline.md) |
 | Farmhand: office workflow, ledger, demo with a kill | Built, tested; the demo runs in CI | `make demo`, [tests/examples](tests/examples) |
-| Findings about OpenMinion 0.1.27 | Eight reports and one evidence comment drafted, each with a reproduction and a canary | [WHAT_WE_LEARNED.md](WHAT_WE_LEARNED.md), [BUILDING_BLOCKS_TESTED.md](BUILDING_BLOCKS_TESTED.md), [UPSTREAM.md](UPSTREAM.md) |
-| Live runs: Cortensor Portal `oss-20b` and `gemma4`, Groq | **Not run.** Profiles, preflight and commands are ready | [docs/runbooks/live.md](docs/runbooks/live.md) |
+| Findings about OpenMinion 0.1.27 | Eight reports and two notes of evidence for existing issues drafted, each with a reproduction and a canary | [WHAT_WE_LEARNED.md](WHAT_WE_LEARNED.md), [BUILDING_BLOCKS_TESTED.md](BUILDING_BLOCKS_TESTED.md), [UPSTREAM.md](UPSTREAM.md) |
+| Live runs: Groq | Tried. Groq's free plan refused all 57 requests as too large; the measurement cannot run there | [docs/results/live-groq.md](docs/results/live-groq.md) |
+| Live runs: Cortensor Portal | A pilot of one brief on `oss-20b`, which found two faults in how our code read a reply; both fixed. Runs on the corrected code were started during a disruption the Portal reported itself; the page says how far they got | [docs/results/live-portal.md](docs/results/live-portal.md), [docs/runbooks/live.md](docs/runbooks/live.md) |
 
 Tests: more than 600, all offline. The fast set and the demo run on Linux in CI for every push; the slow set (real processes, SIGKILL, two services) runs with `make test-all`.
 
 ## Next steps
 
-1. Run the live measurements once keys exist: preflight, 20 briefs per provider, reading accuracy on the 30 fixture messages. Publish them beside the offline results, labelled live.
+1. Larger live runs, on a Portal plan with a larger allowance and on a Groq plan that accepts a 45,000-byte request, so that the network's part can be told from the model's.
 2. File the upstream reports, U8 first.
 3. A chat front end for Farmhand (Telegram), and the two services on two machines.
 4. An owner assistant that answers questions from the ledger with read-only tools, once a tool-using turn costs fewer requests.
 
 ## Known issues and limits
 
-- **No live numbers.** Every result here comes from a stand-in model that always answers well and fails each request independently. Real failures cluster and real replies can be wrong.
+- **Few live numbers.** The two large tables come from a stand-in model that always answers well and fails each request independently. Real failures cluster and real replies can be wrong: the first live brief showed both, and showed two faults of ours that no offline test had found ([docs/results/live-portal.md](docs/results/live-portal.md)). The live runs are small, on one model and one network, with no second provider to compare.
+- **Reading a live model's reply is the newest code here.** It was written from seven real replies of `oss-20b`, which are its test fixtures. Another model will reply in other ways.
 - **One worker process per job store.** A second worker on the same store refuses to start. Steps of different jobs run on a thread pool inside it.
 - **A model turn can repeat once** if the process dies after the model answered and before the step was saved. Effects (`ctx.effect`) cannot: they commit with their receipt.
 - **OpenMinion is pinned to 0.1.27.** The A2A Python module is not on OpenMinion's list of supported imports, so every use of it by the library is in one file, [outlast/a2a_adapter.py](outlast/a2a_adapter.py) (the benchmark's stock arms in [outlast/chaos/baseline.py](outlast/chaos/baseline.py) use it directly, to be measured against). Outlast uses no private name of OpenMinion: a test reads the library and the examples for them ([tests/unit/test_import_isolation.py](tests/unit/test_import_isolation.py)).
@@ -37,7 +39,7 @@ Tests: more than 600, all offline. The fast set and the demo run on Linux in CI 
 - **An authentication error is tried again like any provider error**, because from here a wrong key cannot be told from a gateway that answers 401 under load. A wrong key therefore uses the step's whole budget before the job rests as dead. `--preflight` catches a wrong key before a run.
 - **The OpenMinion home grows** by about 380 KB per agent turn (snapshots and telemetry). Outlast does not delete OpenMinion's files; the runbook has a cleanup command.
 - **POSIX only.** File locks use `fcntl`; tested on macOS and Linux.
-- **Farmhand reads with a stand-in in the demo.** The stand-in answers from the fixtures. How well a real model reads Pidgin reports is not known yet.
+- **Farmhand reads with a stand-in in the demo.** The stand-in answers from the fixtures. How the Portal's `oss-20b` read the 30 fixture messages is on the live page, as far as that run got.
 - **No single command runs Farmhand against a real model.** The office service starts with `--provider`, and the accuracy command reads the 30 fixtures with a real model; a sender and an owner for the live office are the demo's code, not a command.
 - **A sale with no word on payment is recorded as paid** when the model reads it so; the fixtures always say.
 - **The demo shortens waits.** A failed turn is tried again after 0.3 to 2 seconds instead of 5 seconds to 5 minutes, and a job waiting for the owner is asked about every half second instead of every 10 minutes.

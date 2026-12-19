@@ -1,11 +1,13 @@
 # Outlast
 
-**Durable agent jobs for the OpenMinion Python SDK, for a network where half of all requests fail.**
+**Durable agent jobs for the OpenMinion Python SDK, for a network where an answer takes minutes and may not come.**
 
 [![ci](https://github.com/martinvibes/outlast/actions/workflows/ci.yml/badge.svg)](https://github.com/martinvibes/outlast/actions/workflows/ci.yml)
 Python 3.12 · `openminion==0.1.27` · MIT · entry for Cortensor Hackathon #5
 
-Cortensor's public Portal statistics for the week to 2026-12-17 show 54.0 % of 3,076 requests failing. OpenMinion's `cortensor-portal` preset sends each request once, with no retry. By arithmetic on that week's hourly figures, a script that needs five answers in a row finishes about one run in eight (12.7 %); in our offline replay of those rates, 11 of 120 finished. Neither has been measured on the live Portal yet. A crash in the middle throws away the turns that had already answered.
+Cortensor's public Portal statistics for the week to 2026-12-17 show 54.0 % of 3,076 requests failing, and OpenMinion's `cortensor-portal` preset sends each request once, with no retry. If answers failed at that rate, a script that needs five in a row would finish about one run in eight (12.7 % by arithmetic on the week's hourly figures; 11 of 120 in our offline replay of them).
+
+**Our first live run corrected that picture.** For the three quarter hours it ran in, the Portal's statistics count 23 requests and 10 failures, and they are exactly our own 23. Every answer request was answered. Every failure was a second request that OpenMinion adds to each turn, refused with HTTP 502. So the public failure share is not the share of answers lost. Answers were lost in other ways: three of 13 came back empty, each took 69 to 145 seconds, and minutes later the Portal reported a disruption in which requests timed out after seven minutes. A script that needs five answers in a row is fragile on that, and a crash in the middle throws away the turns that had already answered.
 
 Outlast makes each agent turn a checkpointed step of a job. The job survives failed requests, slow turns, a killed process, a restart, a cut link between two services, and a person who takes hours to approve something. A turn whose answer was saved is not asked again, and a result is written exactly once.
 
@@ -23,7 +25,8 @@ Where to look, by what the hackathon asks for:
 | OpenMinion as a meaningful part of the runtime | [SDK_WORKFLOW.md](SDK_WORKFLOW.md) |
 | The building blocks tested, with bugs and rough edges | [BUILDING_BLOCKS_TESTED.md](BUILDING_BLOCKS_TESTED.md) |
 | What worked, what broke, what should improve | [WHAT_WE_LEARNED.md](WHAT_WE_LEARNED.md) |
-| Reproducible bugs | [UPSTREAM.md](UPSTREAM.md): eight drafted reports, each with a script and a test that fails once upstream fixes it |
+| Reproducible bugs | [UPSTREAM.md](UPSTREAM.md): eight drafted reports and two notes of evidence for existing issues, each with a script and a test that fails once upstream fixes it |
+| Portal and Groq, live | [docs/results/live-portal.md](docs/results/live-portal.md), [docs/results/live-groq.md](docs/results/live-groq.md) |
 | Measurements and their data | [docs/results/](docs/results) |
 | What is not done | [STATUS.md](STATUS.md) |
 
@@ -83,7 +86,9 @@ Real in the demo: the OpenMinion agent turns, A2A over HTTP between two processe
 
 ## What was measured
 
-Everything below is **offline**: a stand-in model on one machine, failing requests at the hourly rates of Cortensor's public week. It shows what failures do to an agent, not how good a model's answers are. **No run against a live provider has been made yet**, because no key was available while this was built. The commands for those runs are ready in [docs/runbooks/live.md](docs/runbooks/live.md).
+Two kinds of run, kept apart. **Offline**: a stand-in model on one machine, failing requests at the hourly rates of Cortensor's public week. That shows what the three ways of running an agent do at a given failure rate. It is not a forecast of the live Portal, where answers did not fail at the public rate (above), and it says nothing about how good a model's answers are. **Live**: Groq and the Cortensor Portal with keys on their free plans, on 2026-12-18 and 19.
+
+### Offline
 
 **A five-turn agent job run three ways**, behind the `cortensor-portal` preset, 120 briefs ([docs/results/long-brief-offline.md](docs/results/long-brief-offline.md)):
 
@@ -104,21 +109,34 @@ The middle column is the simplest retry: the same script started again from the 
 
 In the first row another 31 jobs were recorded but their sender was never told. Read the table plainly: a careful layer built by hand on stock jobs is as correct as Outlast. Outlast is that layer written once and tested, and against it Outlast made 20 % fewer model requests and had a 38 % shorter tail. Times are simulated seconds.
 
+### Live
+
+| Provider | What happened |
+| --- | --- |
+| Groq, free plan ([page](docs/results/live-groq.md)) | Every one of 57 requests was refused as too large (HTTP 413). OpenMinion sends about 45,000 bytes for one turn of an agent with no tools; the plan allows 8,000 tokens a minute. The measurement cannot run there |
+| Cortensor Portal, `oss-20b`, a pilot of one brief ([page](docs/results/live-portal.md)) | All 13 answer requests were answered, in 69 to 145 seconds each. All 10 of the follow-up requests OpenMinion adds failed (HTTP 502). Five of six plan replies came back inside OpenMinion's own `respond` envelope, which a typed turn refuses. Neither the plain script nor the job finished the brief |
+| Cortensor Portal, after the pilot ([the same page](docs/results/live-portal.md)) | The pilot's record showed two faults in how our own code read a reply. Both are fixed, with the model's real replies as test fixtures, and the measurement was started again during a disruption the Portal reported itself. The page says how far it got |
+
+The live samples are small. The Portal's free plan allows 100 requests in any two hours and counts the ones that fail, and one turn is two requests.
+
 ## What building it showed about OpenMinion
 
 The full account, with a test or script for every claim, is [WHAT_WE_LEARNED.md](WHAT_WE_LEARNED.md). In short:
 
 1. **A2A background jobs lose work in five ways** (a failed job is final for its key, queued jobs are lost on restart, a key reused with other arguments returns the old job, a running job gets no heartbeat, and read-only `a2actl` commands can fail another process's job). Direct A2A calls do not have these problems, so Outlast uses calls and keeps its own job store.
-2. **The Portal preset does not retry**, by design and with a stated reason. We did not find what that means for an agent of several turns in the preset's notes or the documentation we read; the first table above is our measurement of it, offline.
+2. **The Portal preset does not retry**, by design and with a stated reason. We did not find what that means for an agent of several turns in the preset's notes or the documentation we read; the first table above is our measurement of it, offline, at the public failure rates. Live, the failures the Portal counted during our first brief were all one request OpenMinion adds itself (item 8), so those rates overstate how often an answer is lost.
 3. **Agents that start at the same moment in one process break each other**: runs fail with `Alembic upgrade failed`, and the process can be killed by SIGBUS. This killed our own demo in 5 of 87 runs before we found it ([docs/results/demo-repeats.md](docs/results/demo-repeats.md)); our search of the upstream issues on 2026-12-18 found no report of it. Outlast now builds one OpenMinion runtime at a time, through the public `APIRuntime`, and hands it to the agent.
-4. **One turn is two or three model requests, and eight when it calls one tool.** On a network where requests fail and are not retried, that decides whether a turn can finish at all.
+4. **One turn is two or three model requests, and eight when it calls one tool.** Nothing is retried on the Portal preset, and live each request took 69 to 145 seconds, so that decides how long a turn takes and whether it finishes.
 5. **`output_type` validates the reply but never shows the model the schema** (upstream #853).
-6. **A provider's error text is kept as it came.** If a provider repeats the key it was sent in an error, the key ends up in OpenMinion's state files in the home. Outlast removes secret values from every error text before it stores one ([outlast/redact.py](outlast/redact.py)); it does not touch OpenMinion's files. This one is not yet drafted as an upstream report.
+6. **A provider's error text is kept as it came.** If a provider repeats the key it was sent in an error, the key ends up in OpenMinion's state files in the home. Outlast removes secret values from every error text before it stores one ([outlast/redact.py](outlast/redact.py)); it does not touch OpenMinion's files. Neither Groq nor the Portal repeats the key in its 401 reply (asked with a made-up key). This one is not yet drafted as an upstream report.
+7. **Live: the answer can come back inside OpenMinion's own envelope.** On the Portal's `oss-20b`, five of six plan replies were the arguments of OpenMinion's `respond` call, written as text. OpenMinion hands the whole object back as the answer (upstream #1219). A typed turn refuses it, and a type whose fields all have defaults accepts it as an empty value, with no error. Outlast opens the envelope and reads a refused reply in the same attempt, with no further request.
+8. **Live: the follow-up request OpenMinion adds failed on every turn on the Portal**: 10 of 10, HTTP 502, 45 to 75 seconds and one request of the plan's allowance each (upstream #635 and #718). We found no setting that turns it off.
+9. **Live: a turn is about 45,000 bytes on the wire** for an agent with 23 characters of instructions and no tools. Groq's free plan refuses that, and OpenMinion then sent the refused request nine times.
 
-Eight reports (U1 to U8) and one comment with measurements for an existing issue are drafted in [docs/upstream/](docs/upstream) and listed in [UPSTREAM.md](UPSTREAM.md), each with a reproduction. None has been filed yet. Each has a canary test that fails when a new OpenMinion release fixes it:
+Eight reports (U1 to U8) and two notes of evidence for existing issues (#777 and #1219) are drafted in [docs/upstream/](docs/upstream) and listed in [UPSTREAM.md](UPSTREAM.md), each with a reproduction. None has been filed yet. Each has a canary test that fails when a new OpenMinion release fixes it:
 
 ```bash
-make canaries                                                # 34 tests, about 4.5 minutes
+make canaries                                                # 38 tests, about 7 minutes
 uv run python docs/upstream/repro/u8_concurrent_agent_start.py   # one finding at a time
 ```
 
@@ -186,7 +204,7 @@ One staff message becomes one job with seven steps ([examples/farmhand/office.py
 | `approve` | wait | Anything listed above goes to the owner; the job waits, across restarts, for as long as that takes |
 | `commit` | effect | The ledger rows are written exactly once, marked `agree`, `single_read` or `owner_approved` |
 
-A number reaches the ledger without the owner only when code found it in the message and, where there are two readings, both agree on what it means. When the second reading could not be had, the row is marked `single_read` (or the report goes to the owner, with `single_read="ask_owner"`). A report that leaves out a detail the ledger needs, such as the price of a sale, is refused with the reason after three readings. No model step can write. There are 30 synthetic fixture messages (14 English, 16 Pidgin); how well a real model reads them has not been measured yet.
+A number reaches the ledger without the owner only when code found it in the message and, where there are two readings, both agree on what it means. When the second reading could not be had, the row is marked `single_read` (or the report goes to the owner, with `single_read="ask_owner"`). A report that leaves out a detail the ledger needs, such as the price of a sale, is refused with the reason after three readings. No model step can write. There are 30 synthetic fixture messages (14 English, 16 Pidgin). How the Portal's `oss-20b` read them is on [the live page](docs/results/live-portal.md), as far as that run got.
 
 ## Reproduce everything
 
@@ -200,13 +218,13 @@ A number reaches the ledger without the owner only when code found it in the mes
 | `make brief-offline` | The first table above, one seed of 40 briefs | nothing | 20 to 60 min |
 | `make chaos-smoke`, `make chaos` | The second table above, small and full | nothing | 1 min, 85 min |
 | `uv run python -m outlast report <store.db>` | A summary of a run: jobs by state, attempts and failure causes per step, agent turns that answered | a store file | seconds |
-| [docs/runbooks/live.md](docs/runbooks/live.md) | The same against Groq and the Cortensor Portal | keys | not run yet |
+| [docs/runbooks/live.md](docs/runbooks/live.md) | The same against the Cortensor Portal (and Groq, on a plan larger than its free one) | keys | hours: the Portal's free plan allows 100 requests in two hours |
 
 CI runs the lint, the fast tests and the demo on Linux for every push ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
 
 ## Not done
 
-- **Live runs.** Portal `oss-20b`, Portal `gemma4` and Groq: profiles, preflight and commands exist, no number does.
+- **Live numbers at scale.** Groq's free plan cannot run the measurement at all, and the Portal's allows 100 requests in two hours. The live runs are a handful of briefs and 30 farm messages, not hundreds, and there is no second provider to tell the network's part from the model's.
 - **A chat front end.** The demo scripts the staff messages; there is no Telegram bot.
 - **Two real machines.** The two services have run as two processes on one machine, over HTTP on 127.0.0.1.
 - **Upstream.** The reports are drafts on disk.

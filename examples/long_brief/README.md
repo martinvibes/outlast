@@ -14,7 +14,9 @@ make brief-offline      # 40 briefs against a replay of Cortensor's public Porta
 uv run python -m examples.long_brief --provider portal --preflight   # live; needs a key
 ```
 
-Results of the offline runs: [docs/results/long-brief-offline.md](../../docs/results/long-brief-offline.md). Live runs: [docs/runbooks/live.md](../../docs/runbooks/live.md); none has been made yet.
+Results of the offline runs: [docs/results/long-brief-offline.md](../../docs/results/long-brief-offline.md). Live: [the Portal](../../docs/results/live-portal.md) and [Groq](../../docs/results/live-groq.md); the commands are in [docs/runbooks/live.md](../../docs/runbooks/live.md).
+
+A typed turn's message ends with the shape of the reply. A reply the SDK refuses for its shape is read by the same lenient reader in the script and in the job (`read_plan`, `read_check` in [brief.py](brief.py)), so the two ways differ only in retries and checkpoints. The readers were written from what `oss-20b` really replied on the Portal: [portal_replies.json](../../tests/examples/portal_replies.json).
 
 | File | What is in it |
 | --- | --- |

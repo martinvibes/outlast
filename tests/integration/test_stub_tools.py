@@ -61,9 +61,9 @@ def test_a_turn_that_calls_one_read_only_tool_costs_eight_model_requests(stub):
     satisfaction verdict and a final-answer request.
 
     This is why Farmhand's two readers have no tools: the Cortensor Portal preset sends
-    each request once (see tests/examples/test_profiles.py), so with about half of all
-    requests failing a turn of eight requests would almost never finish. What a reader
-    would have looked up is checked by code after the reading instead.
+    each request once (see tests/examples/test_profiles.py), so every one of the eight is a
+    chance to lose the turn, and live each took one to two and a half minutes. What a
+    reader would have looked up is checked by code after the reading instead.
 
     If this fails, OpenMinion changed what a tool call costs: re-measure and update
     WHAT_WE_LEARNED.md."""

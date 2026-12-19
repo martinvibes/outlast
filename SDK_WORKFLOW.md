@@ -30,7 +30,7 @@ on_final(key, outcome)                  the sender is told once
 | 2. Accept | The office's endpoint hands the call to the job store. The job is durable before the reply goes back; a repeated submit gets the same job | `A2ARuntime` with `register_agent`, `A2AHTTPServer`, `SQLiteStateStore` | [outlast/a2a_adapter.py](outlast/a2a_adapter.py) (`A2AWorkerEndpoint`) |
 | 3. Read | A worker thread runs the step `read`: one agent turn that turns the message into typed farm events | `Agent(instructions=..., output_type=ReportDraft, session_id=...)` as a context manager, then `agent.run(message, timeout_seconds=...)` | [examples/farmhand/office.py](examples/farmhand/office.py) (`agent_for`, `_reading`), [outlast/agent_turn.py](outlast/agent_turn.py) (`run_turn`) |
 | 4. Record the turn | The typed output becomes the step's saved result. The turn's `session_id`, `run_id` and `thread_id` are stored beside the step | `result.output`, `result.text`, `result.session_id`, `result.run_id`, `result.thread_id` | [outlast/agent_turn.py](outlast/agent_turn.py) |
-| 5. When the turn fails | The error decides what happens next: a provider error or a timeout is tried again after a backoff; a reply of the wrong shape counts as a validation failure, and from the third one an untyped agent is asked and a lenient reader reads its text | `ProviderError`, `TurnTimeoutError`, `AgentOutputValidationError` | [outlast/errors.py](outlast/errors.py) (`classify`) |
+| 5. When the turn fails | The error decides what happens next: a provider error or a timeout is tried again after a backoff; a request the provider refuses for what it is (HTTP 413 and the like) ends the job at once; a reply of the wrong shape is read by a lenient reader in the same attempt, from the `raw_text` the SDK's error carries, and counts as a validation failure only when that reader cannot read it either | `ProviderError`, `TurnTimeoutError`, `AgentOutputValidationError` and its `raw_text` | [outlast/errors.py](outlast/errors.py) (`classify`) |
 | 6. Second reading | A second agent with other instructions reads the same message. Code compares the two readings field by field | A second `Agent`, a new `session_id` per attempt | [examples/farmhand/office.py](examples/farmhand/office.py), [examples/farmhand/reading.py](examples/farmhand/reading.py) |
 | 7. Approve and commit | Anything code could not confirm goes to the owner and the job waits, across restarts. Then the rows are written once | None: these steps are Outlast's own, and no model step can write | [outlast/workflow.py](outlast/workflow.py), [examples/farmhand/ledger.py](examples/farmhand/ledger.py) |
 | 8. Answer | The deliverer asks for the job's state until it is final, then tells the sender once | A2A direct `call` again | [outlast/deliverer.py](outlast/deliverer.py) |
@@ -53,6 +53,7 @@ Three things in it come from what the SDK showed under test:
 
 - **A new `Agent` and a new session for every attempt.** A failed turn then leaves nothing behind for the next one (`test_turn_ok_records_ids_and_event`).
 - **The timeout is given to `run`.** That is the one that ends a hung turn; the configuration value did not (`test_the_timeout_given_to_run_is_what_ends_a_slow_turn`).
+- **The reply is read twice if it has to be.** On the live Portal most typed replies came back inside OpenMinion's own `respond` envelope, written as text, and the SDK refused them. `run_turn` takes the refused reply from `AgentOutputValidationError.raw_text`, opens the envelope and reads the answer, with no further request (`test_a_reply_refused_for_its_shape_is_read_by_the_lenient_reader_in_the_same_attempt`, [docs/results/live-portal.md](docs/results/live-portal.md)).
 - **The runtime is built under a lock, and the turn runs outside it.** OpenMinion runs storage migrations whenever a runtime is built, with no lock, and two at once can fail or kill the process. Outlast builds the runtime itself with the public `APIRuntime.from_config_path`, which is the call an `Agent` makes for itself at its first run, and passes it in with `Agent(runtime=...)`. No private name of OpenMinion is used; a test reads the library and the examples for them. A factory that takes no `runtime` parameter still works: its whole turn then runs under the lock (`test_the_runtime_is_built_alone_and_the_turn_itself_is_not_held_back`, `test_a_factory_that_takes_no_runtime_has_its_whole_turn_run_alone`, [tests/unit/test_import_isolation.py](tests/unit/test_import_isolation.py)).
 
 ## Configuration
@@ -65,8 +66,8 @@ OPENMINION_HOME=<run folder>/home  openminion setup --provider cortensor-portal 
 
 | Profile | Preset | Used for |
 | --- | --- | --- |
-| `portal`, `portal-gemma4` | `cortensor-portal` | The live runs (not made yet: no key) |
-| `groq` | `groq` | The live comparison (not made yet: no key) |
+| `portal`, `portal-gemma4` | `cortensor-portal` | The live runs ([docs/results/live-portal.md](docs/results/live-portal.md)) |
+| `groq` | `groq` | Tried live: Groq's free plan refuses the request ([docs/results/live-groq.md](docs/results/live-groq.md)) |
 | `stub-portal` | `cortensor-portal`, pointed at a local stand-in model | The demo and every offline measurement of the Portal's behaviour: the preset's no-retry rule is OpenMinion's real code |
 | `stub` | `custom-openai-compatible`, pointed at the stand-in | Tests, and the comparison with the SDK's own retries on |
 
@@ -86,6 +87,6 @@ No other file of the library imports OpenMinion. [outlast/errors.py](outlast/err
 
 ## Not used, on purpose
 
-- **Tools in a workflow.** One call to a read-only tool makes a turn eight model requests (`test_a_turn_that_calls_one_read_only_tool_costs_eight_model_requests`). On a provider where half the requests fail and none is retried, such a turn would almost never finish, so the readers have no tools and code checks what they return.
+- **Tools in a workflow.** One call to a read-only tool makes a turn eight model requests (`test_a_turn_that_calls_one_read_only_tool_costs_eight_model_requests`). On a provider where nothing is retried every one of them is a chance to lose the turn, and live on the Portal each request took 69 to 145 seconds, so the readers have no tools and code checks what they return.
 - **A2A background jobs for the work.** They lose work in five ways ([WHAT_WE_LEARNED.md](WHAT_WE_LEARNED.md), finding 1). Outlast uses one only for an optional live view, with a heartbeat thread.
 - **`subagent()`, handoffs, memory, skills, scheduling.** Not needed by either example.

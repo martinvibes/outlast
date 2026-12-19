@@ -1,6 +1,8 @@
 # long_brief, offline: a five-turn agent job against a replay of Cortensor's public week
 
-**Offline. A stand-in model on this machine, no real provider.** The stand-in answers every turn properly, so every failure here is one the run injected on purpose, at the rate Cortensor's own public Portal statistics show. It says what failed requests do to a multi-turn agent written three ways. It says nothing about answer quality, and it is not a measurement of Cortensor: the live runs are described in [the runbook](../runbooks/live.md) and have not been made yet.
+**Offline. A stand-in model on this machine, no real provider.** The stand-in answers every turn properly, so every failure here is one the run injected on purpose, at the rate Cortensor's own public Portal statistics show. It says what failed requests do to a multi-turn agent written three ways. It says nothing about answer quality, and it is not a measurement of Cortensor: the live runs are on [their own page](live-portal.md).
+
+**Read with the live result.** This page puts the Portal's public failure share on every request, the turn's answer included. The first live brief showed that on the Portal the failures counted in that share were, for the three quarter hours it ran in, all one request OpenMinion adds itself, while every answer request was answered ([live-portal.md](live-portal.md)). So the tables below show what each way does at a given failure rate. They are not a forecast of how often a script finishes on the live Portal.
 
 ## What was run
 
@@ -89,7 +91,7 @@ Portal preset, no request made to fail, 5 briefs.
 - Behind the Portal preset, at the Portal's own published failure rates, the plain five-turn script finished 11 of 120 briefs (9.2 %). Arithmetic for the 40 hours these briefs were given predicts 10.1 %, and 12.7 % over all 137 hours of the week (a turn's answer request decides it, and it is sent once, so a brief finishes with the fifth power of the hour's success share).
 - The retry loop finished 113 of 120 and the Outlast job 120 of 120. The loop sent 13576 requests and the job 1790: the job did the same work with 87 % fewer requests, because it repeats one turn, not the brief.
 - The difference between the two presets is the SDK's retry policy, not the provider: with retries on, a plain script survives the same failures. The Portal preset has them off for a stated reason (no idempotency), so on the Portal the retrying has to happen above the SDK, and a retry above the SDK repeats a whole turn. That is what a checkpointed step is for.
-- Not shown: anything about a real provider. Real failures cluster, a real request takes seconds to minutes, and a real model's reply can fail validation. The stand-in fails each request independently and always answers well.
+- Not shown: anything about a real provider. Real failures cluster, a real request takes seconds to minutes, and a real model's reply can fail validation. The stand-in fails each request independently and always answers well. The first live brief met all three: [live-portal.md](live-portal.md).
 - Not compared: a script that retries each turn where it failed and keeps the answers in memory. It would send about as many requests as the job. What it does not have is the answers after its process stops; that case is the kill in [the Farmhand demo](../../examples/farmhand) and in [the chaos benchmark](chaos-offline.md), not this page.
 - Not shown: time. A retry costs waiting as well as requests, and nothing here measures it.
 

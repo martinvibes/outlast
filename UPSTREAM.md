@@ -15,8 +15,16 @@ All drafts were reproduced on openminion 0.1.27 (PyPI wheel, Python 3.12.16, mac
 | U7 | `Agent(output_type=Model)` sends no schema to the model. Duplicate of upstream #853; drafted as a comment there, not a new issue | question (comment) | `U7-output-type-schema-not-sent.md` | `u7_output_type_schema_not_sent.py` | `test_output_type_schema_is_never_sent_to_the_model` | drafted, not filed |
 | U8 | storage: agents whose first run overlaps in one process fail with `Alembic upgrade failed`, a module's upgrade can run with another module's scripts, and the process can be killed by SIGBUS. The draft also reports what one lock around the migrations cures and what it leaves. Related to upstream #1125 (a snapshot at every first run), which does not cover it | bug | `U8-concurrent-agent-start.md` | `u8_concurrent_agent_start.py` | `test_u8_agents_first_running_at_the_same_moment_break_each_other`, `test_u8_every_agents_first_run_leaves_two_database_snapshots` | drafted |
 | #777 | Evidence for existing issue #777: model requests per plain-answer turn, counted on the wire | enhancement (comment) | `issue-777-evidence.md` | `issue777_requests_per_turn.py` | `test_requests_per_turn_depend_on_how_the_model_replies` | drafted, not filed |
+| #1219 | Evidence for existing issue #1219, from the live Portal: `oss-20b` wrote the `respond` arguments as text in five of six plan replies. Through `Agent.run` the turn then pays for a second request, a typed turn checks the envelope, and a type whose fields all have defaults validates it as an empty value | question (comment) | `issue-1219-evidence.md` | `issue1219_respond_arguments_as_text.py` | `test_respond_arguments_written_as_text_come_back_as_the_whole_answer`, `test_a_typed_turn_checks_the_envelope_and_not_the_answer_inside_it`, `test_a_type_whose_fields_all_have_defaults_takes_the_envelope_for_an_empty_value` | drafted, not filed |
 
-Canaries for U1 to U5 are in `tests/canaries/test_a2a_jobs.py`, for U6 in `tests/canaries/test_a2a_reads.py`. Canaries for U7 and #777 are in `tests/integration/test_stub_agent.py`. The canary for U8 is in `tests/canaries/test_agent_start.py`.
+Canaries for U1 to U5 are in `tests/canaries/test_a2a_jobs.py`, for U6 in `tests/canaries/test_a2a_reads.py`. Canaries for U7 and #777 are in `tests/integration/test_stub_agent.py`. The canary for U8 is in `tests/canaries/test_agent_start.py`, and the ones for #1219 in `tests/canaries/test_answer_envelope.py`.
+
+## Seen live, not drafted
+
+Two more things the live runs showed are already upstream, and we have a record but no draft for them ([docs/results/live-portal.md](docs/results/live-portal.md), [docs/results/live-groq.md](docs/results/live-groq.md)):
+
+- The freshness classification request failed 10 times in 10 on the Portal's `oss-20b` with HTTP 502 `Model tool arguments do not match the advertised schema`. #718 reports the same request refused by Groq, #635 its cost, and #1277 asked for a setting to skip it.
+- A request refused as too large (HTTP 413) is sent nine times under the Groq preset: `test_a_request_refused_as_too_large_is_sent_nine_times`. Our search on 2026-12-19 did not look for an existing report of this one.
 
 ## Before filing
 
@@ -24,4 +32,4 @@ Canaries for U1 to U5 are in `tests/canaries/test_a2a_jobs.py`, for U6 in `tests
 - Suggested order: U8 first (it can kill a process and leave a home unusable), then U1 and U2, then U3 (it links to U2), then U4. U5 and U6 are design changes and wait for the answer to U4.
 - The #777 numbers depend on how the stub model replies. Four requests for a one-line message and three for a two-word message happen only when the model ignores both the entry contract and the classifier schema. With conforming replies the counts are two and one. The draft explains this.
 - Each draft separates the text to post from our own notes with two horizontal rules. Post only what is between them.
-- Re-read the upstream thread before posting a comment on #853 or #777; both are active.
+- Re-read the upstream thread before posting a comment on #853, #777 or #1219; all three are active. On #1219 the maintainer has declined reading bare arguments as a call, and the brain is on hold, so that comment brings evidence and a documentation note only.

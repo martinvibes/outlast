@@ -1,0 +1,96 @@
+# Cortensor Portal, live
+
+Runs against Cortensor's Portal (`https://api.cortensor.app/v1`) with a key on its free plan, OpenMinion 0.1.27, 2026-12-18 and 2026-12-19 UTC. Live. This page has the pilot, what the Portal's own statistics say about the same minutes, the faults the pilot found, what was changed, and the first full run, which was stopped.
+
+## The pilot: one brief on `oss-20b`
+
+2026-12-18, 23:11 to 23:42 UTC, code at commit `d4aac56`. A turn could be tried 4 times in the job.
+
+| | Plain script | Outlast job |
+| --- | ---: | ---: |
+| Briefs finished | 0 of 1 | 0 of 1 |
+| Turn attempts | 1 | 12 |
+| Turns kept | 0 of 5 | 4 of 5 |
+| Model requests | 2 | 21 |
+| Ended by | a reply refused for its shape, at the first turn | the check turn, after its 4 attempts |
+
+Neither way finished the brief, and the job's four kept turns are worth less than they look: see "A fault of ours" below.
+
+### What the Portal did with the requests
+
+From [relay.jsonl](live-portal/pilot/relay.jsonl): one line per request, with no text and no key.
+
+| Request | Sent | HTTP 200 | HTTP 502 | Seconds each |
+| --- | ---: | ---: | ---: | --- |
+| The turn's answer | 13 | 13 | 0 | 68.7 to 145.0, median 89.6 |
+| OpenMinion's follow-up classification | 10 | 0 | 10 | 45.5 to 74.9, median 53.4 |
+
+- **Every answer request was answered.** Each was 43,819 to 52,267 bytes, nearly all of it OpenMinion's own system text and tool definitions ([live-groq.md](live-groq.md) has the breakdown).
+- **Every follow-up request failed.** When an answer does not arrive through OpenMinion's `respond` tool call, OpenMinion 0.1.27 sends a second request that forces a call of `submit_output`, to classify how fresh the answer needs to be (upstream #635; #718 reports the same request refused by Groq). No setting turns it off. The Portal answered each one with HTTP 502, and OpenMinion kept the note `classifier_error=PROVIDER_ERROR: openai request failed with HTTP 502: Model tool arguments do not match the advertised schema.` OpenMinion carries on without the classification, so the turn is not lost. The cost is one request of the plan's allowance and 45 to 75 seconds, on every turn, for nothing. The request OpenMinion builds is in [classify_request.json](live-portal/probe/classify_request.json).
+- **Three of the 13 answers were HTTP 200 and still no answer.** OpenMinion raised `EMPTY_PROVIDER_RESPONSE: Provider returned no usable entry response after configured retries`.
+
+### The Portal's own count of the same time
+
+Cortensor publishes how many requests the Portal handled in each quarter hour; it needs no key ([snapshot](live-portal/portal-status-2026-12-19T0037Z.json)). Beside it, our relay's record, each request counted in the quarter hour in which it ended:
+
+| Quarter hour from (UTC) | The Portal's count: all, completed, failed | Our pilot: all, HTTP 200, HTTP 502 |
+| --- | --- | --- |
+| 23:00 | 2, 1, 1 | 2, 1, 1 |
+| 23:15 | 12, 7, 5 | 12, 7, 5 |
+| 23:30 | 9, 5, 4 | 9, 5, 4 |
+
+- **The pilot was all the traffic the Portal counted in that time**, and the two records agree request for request.
+- **The Portal's statistics show 10 of 23 requests failed, 43 %, and not one of them was an answer lost.** All ten were the follow-up request, which OpenMinion sends and the Portal refuses. We had read the public failure share as the share of answers that do not come, and built our offline replay on it. For these three quarter hours it was nothing of the kind.
+- A guess about the week, no more: in the public statistics for the week to 2026-12-17, 100 of the 137 hours with traffic had between 40 % and 60 % of their requests failed, and those hours hold 2,352 of the 3,076 requests ([the file](../../research/portal-stats-7d-2026-12-17.json)). One request answered and one refused, turn after turn, would look like that. We cannot tell from public data what those requests were.
+
+### What the model replied
+
+Seven replies are kept word for word in [portal_replies.json](../../tests/examples/portal_replies.json), four plan replies and one check reply from the pilot and two plan replies from the run after it. The tests read them.
+
+- **Five of the six plan replies were the arguments of OpenMinion's `respond` tool call, written as the visible reply**: `{"answer": "...", "freshness": "local_only"}`. OpenMinion takes those arguments only from a tool call. Written as text, the whole object is handed back as the answer (upstream #1219), and an agent with an `output_type` refuses it. It reproduces offline: [the script](../upstream/repro/issue1219_respond_arguments_as_text.py) and [its output](../upstream/repro/issue1219-output.txt). The plan was inside each time: twice as JSON, three times as a title line and a list.
+- One plan reply was a stray thought: `We just need direct response.`
+- All three replies to the check turn were the brief written out again, with no verdict.
+
+## A fault of ours, found in the pilot's record
+
+The fourth plan reply thought aloud, sketched the shape it meant to use, `{"title": "...", "sections": ["...", "...", "..."]}`, and then gave the plan. Our lenient reader took the first JSON object it could read, and that was the sketch. The job kept a plan whose title and three headings were `...`, and had three sections written under that heading ([steps.json](live-portal/pilot/steps.json)). The store says 4 of 5 turns done. It does not hold a brief anyone could use.
+
+## What was changed (commit `4afe5a1`)
+
+| What the pilot showed | The change | Test |
+| --- | --- | --- |
+| The answer is inside OpenMinion's own envelope | `outlast.agent_turn` opens it: `json_candidates`, `answer_of`, `extract_json` | `test_the_answer_envelope_is_opened` |
+| A refused reply cost two more attempts before the lenient reader saw one | The reply OpenMinion refused is on its error as `raw_text`. It is read in the same attempt, with no further request | `test_a_reply_refused_for_its_shape_is_read_by_the_lenient_reader_in_the_same_attempt` |
+| A sketch was taken for the plan | Placeholders are refused, and every object in the reply is tried, not only the first | `test_a_sketch_of_the_shape_is_not_taken_for_the_plan` |
+| Plans came as a title line and a list | They are read as plans | `test_the_plans_oss_20b_gave_on_the_portal_are_read` |
+| The check turn wrote the brief again | The message ends with the shape of the reply and says not to write the brief again | `test_the_check_is_told_after_the_brief_not_to_write_it_again` |
+| The plain script had a stricter reader than the job | Both read a refused reply with the same reader, so the two ways differ only in retries and checkpoints | `test_answers_written_as_openminions_respond_arguments_are_read_in_both_ways` |
+| In the farm example, the envelope validated as a report with no events | A reading must give its events and nothing else at the top, and the reader opens the envelope | `test_an_object_without_a_list_of_events_is_not_a_report_that_states_nothing` |
+
+The last row is the one that would have cost most. With the old code the farm office turned a correctly read report away as "no farm event in the message", and the accuracy measurement scored every answer in the envelope as a wrong reading: `test_readings_written_as_openminions_respond_arguments_are_measured_as_readings` failed with 0 of 4 read exactly before the change.
+
+## The first full run, stopped
+
+Started 2026-12-18 23:42 UTC from commit `636a97c` (the pilot's code, with requests paced to the plan's allowance) and stopped by hand at 00:15 UTC, once the replies above had been read. In those 33 minutes:
+
+| Run | Requests | HTTP 200 | HTTP 502 | HTTP 504 | Cut off by the stop |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Briefs on `oss-20b` | 7 | 3 | 1 | 2 | 1 |
+| Briefs on `gemma4` | 2 | 0 | 0 | 1 | 1 |
+| The 30 farm messages | 2 | 0 | 0 | 1 | 1 |
+
+- The three answers that came took 246.4 to 296.1 seconds, about three times as long as in the pilot.
+- The four 504s came after 436.9 to 438.9 seconds each. Two requests sent by hand, one of them 429 bytes long, got the same after 438 seconds: `{"error":{"message":"Router pool timed out.","type":"server_error","param":null,"code":"router_timeout"}}` ([small_reply.json](live-portal/probe/small_reply.json)).
+- The Portal's own public status said `Partial service disruption`, active since 23:45 UTC, three minutes after this run began ([snapshot](live-portal/portal-status-2026-12-19T0037Z.json)). For the quarter hour from 00:15 UTC it counts 63 requests on the whole Portal, 61 of them failed.
+- Nothing is concluded from this run about how the two ways compare. One brief was started, and its replies were read by code the pilot had shown to be wrong. The records are in [first-run-stopped](live-portal/first-run-stopped/oss-20b-relay.jsonl).
+
+## Runs with the changed code
+
+Started 2026-12-19 00:41 UTC from commit `4afe5a1`: six briefs on `oss-20b`, four on `gemma4`, and the 30 farm messages. They were not finished when this page was written. Nothing about them is claimed here.
+
+## What this does and does not show
+
+- One brief does not measure how often either way finishes. It showed what the replies look like, and that was enough to find five things: OpenMinion hands an answer back inside its own envelope, its follow-up request fails every time on this model and network, the Portal's public failure share counted only those follow-up requests while we watched, and two faults of ours in how a reply is read.
+- A made-up key, sent once to each provider, was refused with HTTP 401 by both, and neither repeated the key in its reply ([wrong-key.json](live-portal/probe/wrong-key.json)).
+- There is no second provider to compare with. Groq's free plan refused every request ([live-groq.md](live-groq.md)), so what the Portal runs show is not split into the network's part and the model's part.
+- The records: the pilot's [run.json](live-portal/pilot/run.json), [results.jsonl](live-portal/pilot/results.jsonl), [report.md](live-portal/pilot/report.md) and [report.json](live-portal/pilot/report.json), and the files linked above.

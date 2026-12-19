@@ -27,7 +27,7 @@ Adds **Outlast** (`apps/outlast`): durable agent jobs for the OpenMinion 0.1 Pyt
 
 ## What it does
 
-Cortensor's public Portal statistics for the week to 2026-12-17 show 54.0 % of 3,076 requests failing, and OpenMinion's `cortensor-portal` preset sends each request once. By arithmetic on that week's hourly figures, a script that needs five answers in a row finishes about one run in eight; in our offline replay of those rates, 11 of 120 finished (not yet measured on the live Portal).
+Cortensor's public Portal statistics for the week to 2026-12-17 show 54.0 % of 3,076 requests failing, and OpenMinion's `cortensor-portal` preset sends each request once. If answers failed at that rate, a script that needs five in a row would finish about one run in eight (11 of 120 in our offline replay). Our first live run corrected that picture: for the three quarter hours it ran in, the Portal's statistics count 23 requests and 10 failures, exactly our own, and every failure was a second request OpenMinion adds to each turn, while every answer was served. Answers were lost in other ways: three of 13 came back empty, each took 69 to 145 seconds, and minutes later the Portal reported a disruption.
 
 Outlast makes each OpenMinion agent turn a checkpointed step of a job in SQLite. The job survives failed requests, hung turns, a killed process, a restart, a cut link between two services, and a person who takes hours to approve something. A turn whose answer was saved is not asked again, and a result is written exactly once. Two services talk over OpenMinion A2A direct calls.
 
@@ -43,7 +43,7 @@ make demo     # about 30 seconds; no key, no account, no network
 
 The demo runs two services over A2A with real OpenMinion agent turns against a stand-in model that fails half its requests, kills the office with SIGKILL in the middle of the work, and ends with checks computed from the ledger and the job store: 7 reports should be recorded, 7 are, each exactly once; the owner's decisions are what was recorded; no saved turn ran again. The run fails if any is off.
 
-## Measured (offline, stand-in model; no live run yet)
+## Measured, offline (stand-in model, at the public failure rates)
 
 | A five-turn agent, 120 runs, `cortensor-portal` preset | Finished | Model requests |
 | --- | ---: | ---: |
@@ -55,6 +55,11 @@ Restarting from the top is the simplest retry: a script that retries each turn i
 
 3,000 jobs between two services under kills, freezes and link cuts: stock A2A background jobs retried under the same key recorded 1,665 exactly once; Outlast recorded 3,000 of 3,000, none twice. A careful hand-built layer on stock jobs also reached 3,000; against it Outlast used 20 % fewer model requests.
 
+## Measured, live (free plans, 2026-12-18 and 19; small)
+
+- **Cortensor Portal, `oss-20b`, a pilot of one brief:** all 13 answer requests were answered, in 69 to 145 seconds each. All 10 of the follow-up requests OpenMinion adds failed with HTTP 502. Five of six plan replies came back inside OpenMinion's own `respond` envelope, which a typed turn refuses. Neither the plain script nor the job finished that brief, and its record showed two faults in how our own code read a reply. Both are fixed, with the model's real replies as test fixtures; the runs on the corrected code and how far they got are in `docs/results/live-portal.md`.
+- **Groq:** the free plan refused all 57 requests as too large (HTTP 413): OpenMinion sends about 45,000 bytes for one turn of an agent with no tools. `docs/results/live-groq.md`
+
 ## Findings worth maintainer eyes
 
 Each has a standalone reproduction in `docs/upstream/repro/` and a canary test that fails once a release fixes it (`make canaries`). None has been filed upstream yet.
@@ -64,11 +69,13 @@ Each has a standalone reproduction in `docs/upstream/repro/` and a canary test t
 3. **The Portal preset does not retry**, on purpose and with a stated reason. We did not find what that costs an agent of several turns in the preset's notes or the documentation we read; the table above is our offline measurement.
 4. **One turn is two or three model requests, and eight after one tool call.**
 5. **`output_type` validates the reply but never shows the model the schema** (already upstream as #853).
-6. **A provider's error text is stored as it came.** When a stand-in provider repeated the key in a 401, the key was in the `ProviderError` message and in two of OpenMinion's state files in the home. Outlast removes secret values from the error text it stores.
+6. **A provider's error text is stored as it came.** When a stand-in provider repeated the key in a 401, the key was in the `ProviderError` message and in two of OpenMinion's state files in the home. Outlast removes secret values from the error text it stores. (Neither Groq nor the Portal repeats the key in its 401.)
+7. **Live on the Portal: the answer comes back inside OpenMinion's own envelope** (upstream #1219, #1168). The whole object is handed back as the answer, the turn pays for a second request, and a typed turn checks the envelope: a type whose fields all have defaults accepts it as an empty value, with no error. Reproduced offline in `docs/upstream/repro/issue1219_respond_arguments_as_text.py`.
+8. **Live on the Portal: the follow-up classification request failed 10 times in 10** (HTTP 502), each one counted against the plan's allowance (upstream #635, #718).
 
 ## Honest scope
 
-- Everything above ran offline against a stand-in model. No run against the live Portal, Gemma4 or Groq has been made: no key was available. The profiles, preflight and commands are ready (`docs/runbooks/live.md`).
+- The two large tables ran offline against a stand-in model. The live runs are small: the Portal's free plan allows 100 requests in two hours, and Groq's refuses the request. There is no second provider to tell the network's part from the model's.
 - No chat front end: the demo scripts the staff messages.
 - The two services ran as two processes on one machine.
 

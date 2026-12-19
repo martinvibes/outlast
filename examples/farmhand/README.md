@@ -24,7 +24,7 @@ One report is one Outlast job with seven steps ([office.py](office.py)):
 
 A number reaches the ledger without the owner only when code found it in the message and, where there are two readings, both agree on what it means. No model step can write to the ledger.
 
-A report that leaves out a detail the ledger needs, such as the price of a sale, cannot be read into one however often the model is asked. After three readings, the last by a lenient reader, the job is refused with what is missing ("the reading is incomplete after three tries: sale needs unit_price"), so the staff member can send it again with the detail.
+A report that leaves out a detail the ledger needs, such as the price of a sale, cannot be read into one however often the model is asked. After three readings the job is refused with what is missing ("the reading is incomplete after three tries: sale needs unit_price"), so the staff member can send it again with the detail.
 
 The readers have no tools. On OpenMinion 0.1.27 a turn that calls one tool makes eight model requests, and behind the Cortensor Portal preset no request is retried, so a tool-using turn would rarely finish. What a reader would have looked up (pens, usual prices, known customers) is checked by code after the reading.
 
@@ -42,4 +42,4 @@ The readers have no tools. On OpenMinion 0.1.27 a turn that calls one tool makes
 
 ## What the demo does not show
 
-The model in the demo is the stand-in, so the demo says nothing about how well a real model reads these messages. The chat app and the owner are scripts. The waits between tries are shortened. See [the runbook](../../docs/runbooks/live.md) for the runs that need keys; none has been made yet.
+The model in the demo is the stand-in, so the demo says nothing about how well a real model reads these messages. The chat app and the owner are scripts. The waits between tries are shortened. How a real model read the 30 fixture messages is on [the live page](../../docs/results/live-portal.md), as far as that run got; the commands are in [the runbook](../../docs/runbooks/live.md).

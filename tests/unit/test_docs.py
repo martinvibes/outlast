@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 import re
+import statistics
+import time
 from pathlib import Path
 
 import pytest
@@ -148,3 +150,151 @@ def test_the_groq_page_quotes_what_its_record_and_the_size_script_show():
     total, system, tools = re.search(r"(\d+) bytes: system text\s+(\d+) chars.*8 tool definitions\s+(\d+) bytes", first).groups()
     for number in (total, system, tools):
         assert f"{int(number):,}" in page, number
+
+
+PORTAL = ROOT / "docs/results/live-portal"
+
+
+def _lines(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def _span(requests: list[dict]) -> str:
+    seconds = sorted(request["seconds"] for request in requests)
+    return f"{seconds[0]:.1f} to {seconds[-1]:.1f}, median {statistics.median(seconds):.1f}"
+
+
+def test_the_portal_page_quotes_what_the_pilots_records_show():
+    page = (ROOT / "docs/results/live-portal.md").read_text()
+    pilot = _lines(PORTAL / "pilot/relay.jsonl")
+    answers = [request for request in pilot if request["kind"] == "entry"]
+    follow = [request for request in pilot if request["kind"] == "freshness_classify"]
+    assert len(answers) + len(follow) == len(pilot)
+    assert {request["status"] for request in answers} == {200} and {request["status"] for request in follow} == {502}
+    assert f"| The turn's answer | {len(answers)} | {len(answers)} | 0 | {_span(answers)} |" in page
+    assert f"| OpenMinion's follow-up classification | {len(follow)} | 0 | {len(follow)} | {_span(follow)} |" in page
+    sizes = sorted(request["bytes_in"] for request in answers)
+    assert f"{sizes[0]:,} to {sizes[-1]:,} bytes" in page
+
+    plain, job = _lines(PORTAL / "pilot/results.jsonl")
+    sent = {way: sum(request["label"].startswith(way) for request in pilot) for way in ("one_shot", "durable")}
+    assert (plain["mode"], job["mode"], plain["ok"], job["ok"]) == ("one_shot", "durable", False, False)
+    assert "| Briefs finished | 0 of 1 | 0 of 1 |" in page
+    assert f"| Turn attempts | {plain['turn_attempts']} | {job['turn_attempts']} |" in page
+    assert f"| Turns kept | {plain['turns_ok']} of 5 | {job['turns_ok']} of 5 |" in page
+    assert f"| Model requests | {sent['one_shot']} | {sent['durable']} |" in page
+
+    kept = json.loads((PORTAL / "pilot/steps.json").read_text())["steps"][0]["kept"]
+    assert kept == {"title": "...", "sections": ["...", "...", "..."]}  # the sketch, kept as the plan
+    assert '`{"title": "...", "sections": ["...", "...", "..."]}`' in page
+
+    replies = json.loads((ROOT / "tests/examples/portal_replies.json").read_text())["replies"]
+    plans = [reply for reply in replies if reply["turn"] == "plan"]
+    in_envelope = [reply for reply in plans if '{"answer":' in reply["text"]]
+    assert (len(replies), len(plans), len(in_envelope)) == (7, 6, 5)
+    assert "Seven replies" in page and "Five of the six plan replies" in page
+    assert any(reply["text"] == "openminion: We just need direct response." for reply in replies)
+    assert "`We just need direct response.`" in page
+
+
+def test_the_portal_page_quotes_what_the_stopped_runs_records_show():
+    page = (ROOT / "docs/results/live-portal.md").read_text()
+    every = []
+    for label, name in (("Briefs on `oss-20b`", "oss-20b"), ("Briefs on `gemma4`", "gemma4"),
+                        ("The 30 farm messages", "accuracy")):
+        requests = _lines(PORTAL / f"first-run-stopped/{name}-relay.jsonl")
+        count = {status: sum(request["status"] == status for request in requests) for status in (200, 502, 504, None)}
+        assert sum(count.values()) == len(requests)
+        assert f"| {label} | {len(requests)} | {count[200]} | {count[502]} | {count[504]} | {count[None]} |" in page
+        every += requests
+    came = sorted(request["seconds"] for request in every if request["status"] == 200)
+    timed_out = sorted(request["seconds"] for request in every if request["status"] == 504)
+    assert f"The three answers that came took {came[0]:.1f} to {came[-1]:.1f} seconds" in page and len(came) == 3
+    assert f"The four 504s came after {timed_out[0]:.1f} to {timed_out[-1]:.1f} seconds each" in page and len(timed_out) == 4
+
+    probe = json.loads((PORTAL / "probe/small_reply.json").read_text())
+    assert (probe["status"], probe["sent_bytes"]) == (504, 429) and f"`{probe['body']}`" in page
+    status = json.loads((PORTAL / "portal-status-2026-12-19T0037Z.json").read_text())
+    assert f"`{status['status']['headline']}`" in page and status["status"]["active_since"].startswith("2026-12-18T23:45")
+    quarter = next(bucket for bucket in status["requests"] if bucket["bucket_start"].startswith("2026-12-19T00:15"))
+    assert f"{quarter['total']} requests on the whole Portal, {quarter['failed']} of them failed" in page
+
+
+def test_the_portals_own_count_of_the_pilots_time_is_the_pilots_requests():
+    """The page sets Cortensor's public count per quarter hour beside our relay's record,
+    each request counted where it ended, and says the two are the same."""
+    page = (ROOT / "docs/results/live-portal.md").read_text()
+    snapshot = json.loads((PORTAL / "portal-status-2026-12-19T0037Z.json").read_text())
+    counted = {bucket["bucket_start"][11:16]: bucket for bucket in snapshot["requests"]
+               if bucket["bucket_start"].startswith("2026-12-18T23")}
+    ours = {start: [0, 0, 0] for start in ("23:00", "23:15", "23:30")}
+    for request in _lines(PORTAL / "pilot/relay.jsonl"):
+        ended = time.gmtime(request["at"] + request["seconds"])
+        assert (ended.tm_year, ended.tm_mon, ended.tm_mday, ended.tm_hour) == (2026, 12, 18, 23)
+        row = ours[f"23:{ended.tm_min // 15 * 15:02d}"]
+        row[0] += 1
+        row[1 if request["status"] == 200 else 2] += 1
+    for start, (every, answered, failed) in ours.items():
+        theirs = counted[start]
+        assert (theirs["total"], theirs["completed"], theirs["failed"]) == (every, answered, failed), start
+        assert f"| {start} | {every}, {answered}, {failed} | {every}, {answered}, {failed} |" in page
+    total, failed = sum(row[0] for row in ours.values()), sum(row[2] for row in ours.values())
+    assert (total, failed) == (23, 10)
+    assert f"{failed} of {total} requests failed, {100 * failed / total:.0f} %" in page
+    assert f"count {total} requests and {failed} failures" in (ROOT / "README.md").read_text()
+    assert f"count {total} requests, {total - failed} completed and {failed} failed" in (ROOT / "WHAT_WE_LEARNED.md").read_text()
+
+
+def test_the_week_figures_behind_the_guess_are_in_the_statistics_file():
+    week = json.loads((ROOT / "research/portal-stats-7d-2026-12-17.json").read_text())
+    hours = [hour for hour in week["charts"]["requests"]["series"] if hour["total"]]
+    middle = [hour for hour in hours if 0.4 <= hour["failed"] / hour["total"] <= 0.6]
+    sentence = (f"{len(middle)} of the {len(hours)} hours with traffic had between 40 % and 60 % of their requests "
+                f"failed, and those hours hold {sum(hour['total'] for hour in middle):,} of the "
+                f"{sum(hour['total'] for hour in hours):,} requests")
+    for name in ("WHAT_WE_LEARNED.md", "docs/results/live-portal.md"):
+        assert sentence in (ROOT / name).read_text(), name
+
+
+def test_the_notes_quote_what_the_live_records_show():
+    groq = _lines(ROOT / "docs/results/live-groq/relay.jsonl")
+    pilot = _lines(PORTAL / "pilot/relay.jsonl")
+    answers = [request for request in pilot if request["kind"] == "entry"]
+    follow = [request for request in pilot if request["kind"] != "entry"]
+    seconds = sorted(request["seconds"] for request in answers)
+    span = f"{seconds[0]:.0f} to {seconds[-1]:.0f} seconds"
+    waited = sorted(request["seconds"] for request in follow)
+    report = json.loads((PORTAL / "pilot/report.json").read_text())["modes"]
+    empty = report["durable"]["store"]["turns"]["errors"]["ProviderError"]  # answered on the wire, nothing in it
+    assert {request["status"] for request in answers} == {200} and empty == 3
+    assert (len(groq), len(answers), len(follow), span) == (57, 13, 10, "69 to 145 seconds")
+    assert (f"{waited[0]:.0f}", f"{waited[-1]:.0f}") == ("46", "75")  # written as "45 to 75 seconds"
+
+    readme = (ROOT / "README.md").read_text()
+    learned = (ROOT / "WHAT_WE_LEARNED.md").read_text()
+    for text in (readme, learned):
+        assert f"{len(groq)} " in text and span in text and "45 to 75 seconds" in text
+    assert f"Every one of {len(groq)} requests was refused" in readme
+    assert f"All {len(answers)} answer requests were answered, in {span} each" in readme
+    assert f"All {len(follow)} of the follow-up requests OpenMinion adds failed" in readme
+    assert f"three of {len(answers)} came back empty" in readme
+    assert f"answered all {len(follow)} of them with HTTP 502" in learned
+    assert f"{len(follow)} of the pilot's {len(pilot)} requests" in learned
+
+
+def test_neither_provider_repeats_a_made_up_key_in_its_401():
+    record = json.loads((PORTAL / "probe/wrong-key.json").read_text())
+    assert set(record["replies"]) == {"portal", "groq"}
+    for reply in record["replies"].values():
+        assert reply["status"] == 401 and record["key_sent"] not in reply["body"]
+    for name in ("README.md", "WHAT_WE_LEARNED.md", "BUILDING_BLOCKS_TESTED.md"):
+        assert "made-up key" in (ROOT / name).read_text(), name
+
+
+def test_the_1219_note_shows_the_script_and_the_output_it_was_written_from():
+    note = (ROOT / "docs/upstream/issue-1219-evidence.md").read_text()
+    script = (ROOT / "docs/upstream/repro/issue1219_respond_arguments_as_text.py").read_text().rstrip()
+    output = (ROOT / "docs/upstream/repro/issue1219-output.txt").read_text().rstrip()
+    assert script in note and output in note
+    assert "output=Report(events=[])" in output  # validated, and what the model reported is gone
+

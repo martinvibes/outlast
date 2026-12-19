@@ -36,6 +36,8 @@ A run that meets the allowance measures the allowance, not the network. So the t
 
 One turn is two requests here, so the allowance is about 47 turn attempts in 2 hours. Plan a run in hours.
 
+A request the network cannot serve comes back after about 437 seconds as HTTP 504 with `"code":"router_timeout"`, and it counts against the allowance too. The Portal's own status is public and needs no key: `https://api.cortensor.app/public/stats/summary?range=24h` (`status`, and requests and latency per quarter hour). Look at it before a run and keep a copy beside the results.
+
 ## Groq, on its free plan
 
 It cannot run this. Groq refused every answer request as too large (HTTP 413): OpenMinion sends about 45,000 bytes for a turn, which is more than the free plan's 8,000 tokens a minute. Record and reasons: [docs/results/live-groq.md](../results/live-groq.md). With a larger allowance the commands below are unchanged; that has not been tried.
@@ -63,15 +65,17 @@ uv run python -m examples.long_brief --provider groq --runs 20 --out runs/long_b
 - Live, two ways are run by default: `one_shot` (five turns in a row, the first failure ends it) and `durable` (the same five turns as an Outlast job). Add `--modes one_shot,restart,durable` to also run the restart loop; on a failing provider it makes many requests.
 - Every model request goes through a local counting relay, so the report's request counts, failure causes and request times are what was on the wire.
 - A run can be stopped with Ctrl-C and continued: the commands above name their folder with `--out`, so the same command typed again carries on where it stopped. (Without `--out` every run gets a new folder named after the time, and the stop message says which `--out` to add.) A run folder refuses to continue under different settings.
-- Requests: a brief is five turns of two requests each on the lean profile, so a brief that finishes costs at least 10 requests, plus two for every turn that is tried again. An answer request to the Portal took 70 to 100 seconds in the first runs.
+- Requests: a brief is five turns of two requests each on the lean profile, so a brief that finishes costs at least 10 requests, plus two for every turn that is tried again. An answer request to the Portal took 69 to 145 seconds in the pilot, and four to five minutes when it was answered at all during the disruption of 2026-12-19.
 - Output: `report.md` and `report.json` in the run folder. `runs/` is not committed. To publish a result, copy `report.md` to `docs/results/long-brief-<provider>.md` and `report.json` beside it.
 
 ## 3. Reading accuracy on the 30 farm messages
 
 ```bash
-uv run python -m examples.farmhand accuracy --provider groq
-uv run python -m examples.farmhand accuracy --provider portal
+uv run python -m examples.farmhand accuracy --provider portal --out runs/accuracy/portal
+uv run python -m examples.farmhand accuracy --provider groq --out runs/accuracy/groq   # needs more than Groq's free plan
 ```
+
+Each reading is saved to `rows.jsonl` in the folder as it is made. The same command with the same `--out` carries on with the messages that are left.
 
 One reading of each fixture message by the first reader. A turn that fails is tried again, up to four times with five seconds between, so the table measures the reader and not the provider's failures; it says how many messages needed more than one try. The table says how many were read exactly, how many differently, and of those how many code alone would have stopped. Thirty turns per provider, plus the tries that failed.
 
