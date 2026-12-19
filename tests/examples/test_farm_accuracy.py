@@ -88,6 +88,55 @@ def test_rows_are_saved_as_they_are_measured_and_a_second_run_reads_only_the_res
     assert [json.loads(line)["id"] for line in saved.read_text().splitlines()] == ["m01", "m02", "m03", "m04"]
 
 
+def test_a_message_that_got_no_answer_is_read_again_by_a_later_run(stub, tmp_path):
+    """The first live run met an outage: every try for a message timed out, and the saved row
+    said "no answer" for good. A later run of the same command now reads those again, and
+    only those, so that a provider's bad hour is not scored as the reader's."""
+    base = reader(FIXTURES)
+    down = [True]
+
+    def script(body: dict) -> StubReply:
+        task = task_of(body)
+        if down[0] and request_kind(body) == "entry" and task and task[1] == TEXT["m02"]:
+            return StubReply(status=502, content="bad gateway")
+        return base(body)
+
+    stub.script = script
+    saved = tmp_path / "rows.jsonl"
+    first = measure(PROFILES["stub"], limit=3, tries=1, pause=0, rows_path=saved)
+    assert [row["outcome"] for row in first["rows"]] == ["exact", "no_answer", "exact"]
+
+    down[0] = False
+    asked_before = sum(request_kind(body) == "entry" for body in stub.requests)
+    second = measure(PROFILES["stub"], limit=3, tries=1, pause=0, rows_path=saved)
+    assert sum(request_kind(body) == "entry" for body in stub.requests) - asked_before == 1  # m02 only
+    assert [row["outcome"] for row in second["rows"]] == ["exact", "exact", "exact"]
+    again = second["rows"][1]
+    assert (again["id"], again["tries"], again["earlier_tries"]) == ("m02", 2, 1)
+    assert (second["no_answer"], second["read_again"]) == (0, 1)
+    assert [json.loads(line)["id"] for line in saved.read_text().splitlines()] == ["m01", "m02", "m03", "m02"]
+
+
+def test_the_number_of_tries_can_be_set_on_the_command_line(monkeypatch, tmp_path, capsys):
+    """An outage needs more patience than four tries; the run says how many it was given."""
+    import examples.farmhand.__main__ as cli
+
+    seen = {}
+
+    def measure_live(profile, out, *, limit=None, upstream=None, quota=None, tries=4):
+        out.mkdir(parents=True, exist_ok=True)  # as the real one does
+        seen.update(tries=tries, limit=limit)
+        return {"provider": profile.name, "label": profile.label, "model": profile.model, "messages": 0,
+                "exact": 0, "different": 0, "no_answer": 0, "read_again": 0, "stopped_by_code": 0,
+                "not_stopped_by_code": 0, "by_language": {}, "quota_wait_seconds": 0.0, "rows": []}
+
+    monkeypatch.setattr(cli, "measure_live", measure_live)
+    monkeypatch.setenv("CORTENSOR_API_KEY", "sk-not-a-real-key-0123456789abcdef")
+    assert cli.main(["accuracy", "--provider", "portal", "--tries", "9", "--limit", "2",
+                     "--out", str(tmp_path / "out"), "--quota-dir", str(tmp_path / "quota")]) == 0
+    assert seen == {"tries": 9, "limit": 2}
+
+
 def test_a_limit_reads_only_the_first_messages(stub):
     stub.script = reader(FIXTURES)
     report = measure(PROFILES["stub"], limit=3)

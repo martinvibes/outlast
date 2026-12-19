@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
 from examples.farmhand import ledger
-from examples.farmhand.office import METHOD, STEPS, message_for, register
-from examples.farmhand.reading import load_fixtures
+from examples.farmhand.office import METHOD, READER, SECOND_READER, STEPS, message_for, register
+from examples.farmhand.reading import FIELDS, KINDS, load_fixtures
 from examples.farmhand.standin import reader, task_of
 from outlast.testing.stub_model import StubReply, request_kind
 from tests.unit.helpers import Bench
@@ -69,6 +70,34 @@ def test_the_shape_of_the_reply_is_the_last_thing_a_reader_is_told():
         assert message.index("we use 4 bag feed") < message.index("End of report.")
         assert '{"events": [' in message.splitlines()[-1]
         assert task_of({"messages": [{"role": "user", "content": message}]}) == (name, "we use 4 bag feed")
+
+
+def test_the_message_names_every_kind_and_field_after_the_report():
+    """The first live reading used kinds and field names of its own ("selling", "crate",
+    "price_per_crate"). The instructions list ours, but they sit inside OpenMinion's own
+    system text, and the message named none of them. Now it ends with them."""
+    for name in ("read", "second_read"):
+        tail = message_for(name, "we use 4 bag feed").split("End of report.")[1]
+        for kind in KINDS:
+            assert f'"kind": "{kind}"' in tail, kind
+        for field in FIELDS:
+            assert f'"{field}": ' in tail, field
+        assert '{"events": [' in tail.splitlines()[-1]
+
+
+def test_no_example_a_reader_is_shown_is_the_reading_of_a_fixture():
+    """An example that is also a fixture's answer would be scored as a right reading."""
+    shown = " ".join([READER, SECOND_READER, message_for("read", "x"), message_for("second_read", "x")])
+    examples = []
+    for found in re.findall(r'\{"kind": [^{}]*\}', shown):
+        try:
+            examples.append(json.loads(found))
+        except ValueError:
+            pass  # a line with placeholders, not an example
+    assert examples, "the instructions show at least one whole example"
+    stated = [event for fixture in FIXTURES for event in fixture["events"]]
+    for example in examples:
+        assert example not in stated, example
 
 
 def test_an_ordinary_report_is_read_twice_and_recorded_once(stub, bench):

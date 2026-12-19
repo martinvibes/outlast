@@ -1,0 +1,11 @@
+{
+  "source": "Replies of the model oss-20b on Cortensor's Portal to the read turn of examples/farmhand, 2026-12-19 UTC, exactly as OpenMinion 0.1.27 handed them back (code at commit 4afe5a1).",
+  "replies": [
+    {
+      "id": "read-m01-734e753d",
+      "message": "m01",
+      "what": "the right numbers under kinds and field names of the model's own",
+      "text": "openminion: {\"events\":[{\"kind\":\"mortality\",\"pen\":3,\"count\":12},{\"kind\":\"feeding\",\"pen\":null,\"count\":4},{\"kind\":\"selling\",\"crate\":20,\"price_per_crate\":4800}]}"
+    }
+  ]
+}

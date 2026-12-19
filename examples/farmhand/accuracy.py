@@ -82,20 +82,26 @@ def measure(profile: Any, *, limit: int | None = None, tries: int = 4, pause: fl
     provider's request allowance. The time it takes is left out of a row's seconds.
 
     With `rows_path`, every row is appended to that file as soon as it is measured, and a
-    message whose row is already there is not read again: a run that was stopped goes on
-    from where it was when it is started again."""
+    message that already has a reading there is not read again: a run that was stopped goes
+    on from where it was when it is started again. A message an earlier run got no answer
+    for is read again, so that a provider's outage is not scored as the reader's; its row
+    then says how many tries came before (`earlier_tries`), and the newest row counts."""
     rows = []
     saved = _saved_rows(rows_path)
     for fixture in load_fixtures()[:limit]:
-        if fixture["id"] in saved:
-            rows.append(saved[fixture["id"]])
+        earlier = saved.get(fixture["id"])
+        if earlier is not None and earlier["outcome"] != "no_answer":
+            rows.append(earlier)
             continue
+        earlier_tries = earlier["tries"] if earlier is not None else 0
         expected = ReportDraft(events=[Event(**e) for e in fixture["events"]])
         row: dict[str, Any] = {"id": fixture["id"], "language": fixture["language"], "text": fixture["text"]}
         began = time.monotonic()
         draft, failure, waited = None, None, 0.0
+        if earlier_tries:
+            row["earlier_tries"] = earlier_tries
         for attempt in range(1, tries + 1):
-            row["tries"] = attempt
+            row["tries"] = earlier_tries + attempt
             if before_turn is not None:
                 at = time.monotonic()
                 before_turn()

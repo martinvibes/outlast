@@ -46,7 +46,7 @@ STEPS = ("read", "check", "second_read", "compare", "anomaly", "approve", "commi
 SECOND_READ_ATTEMPTS = 8
 
 _SHAPE = (
-    'Reply with JSON only, in this shape: {"events": [{"kind": "mortality", "pen": 3, "count": 12}]}. '
+    'Reply with JSON only, in this shape: {"events": [{"kind": "mortality", "pen": 5, "count": 4}]}. '
     "Kinds and their fields: mortality (pen, count: birds that died); feed (bags: bags of feed used; "
     "pen if stated); collection (crates: crates of eggs collected; pen if stated); sale (crates, "
     "unit_price: naira for one crate, customer if named, paid: false when on credit or not yet paid, "
@@ -54,7 +54,20 @@ _SHAPE = (
     "report: write 4.9k as 4900 and 50k as 50000. Leave out a field the report does not state. "
     'If the report states no farm event, reply {"events": []}.'
 )
-_REPLY_WITH = 'Answer with one JSON object only, the events this report states: {"events": [{"kind": ..., ...}]}'
+# The kinds and their fields again, as the last thing the model reads. The first live reading
+# (oss-20b on the Portal) had every number right under kinds and field names of its own:
+# the instructions list ours, but OpenMinion puts them inside about 17,000 characters of its
+# own system text, and the message named none.
+_EVENTS = (
+    "Each event is one of these, with only the fields the report states:\n"
+    '{"kind": "mortality", "pen": <pen number>, "count": <birds that died>}\n'
+    '{"kind": "feed", "bags": <bags of feed used>, "pen": <pen number>}\n'
+    '{"kind": "collection", "crates": <crates of eggs collected>, "pen": <pen number>}\n'
+    '{"kind": "sale", "crates": <crates sold>, "unit_price": <naira for one crate>, "customer": "<name>", '
+    '"paid": <false when on credit or not yet paid, otherwise true>}\n'
+    '{"kind": "payment", "customer": "<name>", "amount": <naira paid>}\n'
+)
+_REPLY_WITH = _EVENTS + 'Answer with one JSON object only, the events this report states: {"events": [{"kind": ..., ...}]}'
 READER = (
     "You read daily reports sent by the staff of a poultry farm in Nigeria. They are written in "
     "English or Nigerian Pidgin. Turn the report into the events it states. " + _SHAPE

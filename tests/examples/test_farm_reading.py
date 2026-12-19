@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -180,3 +181,14 @@ def test_every_fixture_message_is_grounded_and_recordable_as_written():
         expected = ReportDraft(events=[Event(**e) for e in fixture["events"]])
         assert problems(expected) == [], fixture["id"]
         assert ungrounded(expected, fixture["text"]) == [], fixture["id"]
+
+
+def test_a_reading_in_kinds_and_field_names_of_the_models_own_is_refused_not_guessed_at():
+    """The first live reading, oss-20b on the Portal for m01: every number right, under
+    "feeding", "selling", "crate" and "price_per_crate". Which field a number belongs to is
+    what a ledger is about, so the reader does not guess; the turn is asked again."""
+    replies = json.loads((Path(__file__).parent / "portal_readings.json").read_text())["replies"]
+    reply = next(r for r in replies if r["id"] == "read-m01-734e753d")
+    assert '"kind":"selling","crate":20,"price_per_crate":4800' in reply["text"]
+    with pytest.raises(ValueError, match="feeding|selling|kind"):
+        read_draft(reply["text"])

@@ -81,14 +81,16 @@ def _demo(args: argparse.Namespace) -> int:
         return 1
 
 
-def measure_live(profile, out: Path, *, limit: int | None = None, upstream: str | None = None, quota=None) -> dict:
+def measure_live(profile, out: Path, *, limit: int | None = None, upstream: str | None = None, quota=None,
+                 tries: int = 4) -> dict:
     """The accuracy measurement against a real provider.
 
     Requests pass through the counting relay (out/relay.jsonl), and when the provider has
     a request allowance (`quota`) every try first waits for room in it. `upstream` sends
     the requests to that base URL in place of the profile's. Every row is saved in
     out/rows.jsonl as it is measured: the same command with the same folder goes on from
-    where a stopped run was.
+    where a stopped run was, and reads again the messages that got no answer. A message is
+    tried up to `tries` times in one run.
     """
     from examples.farmhand.accuracy import measure
     from examples.long_brief.brief import TURN_REQUESTS
@@ -101,7 +103,7 @@ def measure_live(profile, out: Path, *, limit: int | None = None, upstream: str 
         before = {name: os.environ.get(name) for name in env}
         os.environ.update(env)
         try:
-            return measure(profile, limit=limit, rows_path=out / "rows.jsonl",
+            return measure(profile, limit=limit, tries=tries, rows_path=out / "rows.jsonl",
                            before_turn=(lambda: quota.wait(TURN_REQUESTS)) if quota is not None else None)
         finally:
             for name, value in before.items():
@@ -122,9 +124,10 @@ def _accuracy(args: argparse.Namespace) -> int:
 
             with StubModel(script=reader(load_fixtures())) as stub:
                 os.environ.update(build_home(profile, out / "home", base_url=stub.url))
-                report = measure(profile, limit=args.limit)
+                report = measure(profile, limit=args.limit, tries=args.tries)
         else:
-            report = measure_live(profile, out, limit=args.limit, quota=allowance_for(profile, args.quota_dir))
+            report = measure_live(profile, out, limit=args.limit, tries=args.tries,
+                                  quota=allowance_for(profile, args.quota_dir))
     except MissingKey as exc:
         print(exc, file=sys.stderr)
         return 2
@@ -161,6 +164,8 @@ def main(argv: list[str] | None = None) -> int:
     accuracy = commands.add_parser("accuracy", help="read the 30 fixture messages with a provider's model")
     accuracy.add_argument("--provider", required=True, choices=("stub", "stub-portal", "groq", "portal", "portal-gemma4"))
     accuracy.add_argument("--limit", type=int, default=None, help="only the first N messages")
+    accuracy.add_argument("--tries", type=int, default=4,
+                          help="how often one message is tried in this run before it counts as no answer (default 4)")
     accuracy.add_argument("--out", type=Path, help="folder for the OpenMinion home and accuracy.json")
     accuracy.add_argument("--quota-dir", type=Path, default=Path("runs") / "quota",
                           help="where the record of the provider's request allowance is kept (default runs/quota)")
