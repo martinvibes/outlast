@@ -57,13 +57,16 @@ _SHAPE = (
 # The kinds and their fields again, as the last thing the model reads. The first live reading
 # (oss-20b on the Portal) had every number right under kinds and field names of its own:
 # the instructions list ours, but OpenMinion puts them inside about 17,000 characters of its
-# own system text, and the message named none.
+# own system text, and the message named none. Read again with the list below, it used our
+# names and gave the feed the pen of the deaths, so the list also says which fields are
+# given only when the report states them.
 _EVENTS = (
-    "Each event is one of these, with only the fields the report states:\n"
+    "Each event is one of these. Leave out a field the report does not state:\n"
     '{"kind": "mortality", "pen": <pen number>, "count": <birds that died>}\n'
-    '{"kind": "feed", "bags": <bags of feed used>, "pen": <pen number>}\n'
-    '{"kind": "collection", "crates": <crates of eggs collected>, "pen": <pen number>}\n'
-    '{"kind": "sale", "crates": <crates sold>, "unit_price": <naira for one crate>, "customer": "<name>", '
+    '{"kind": "feed", "bags": <bags of feed used>, "pen": <pen number, only if the report says which pen the feed was for>}\n'
+    '{"kind": "collection", "crates": <crates of eggs collected>, "pen": <pen number, only if the report says which pen>}\n'
+    '{"kind": "sale", "crates": <crates sold>, "unit_price": <naira for one crate>, '
+    '"customer": "<name, only if the report names the buyer>", '
     '"paid": <false when on credit or not yet paid, otherwise true>}\n'
     '{"kind": "payment", "customer": "<name>", "amount": <naira paid>}\n'
 )

@@ -192,3 +192,16 @@ def test_a_reading_in_kinds_and_field_names_of_the_models_own_is_refused_not_gue
     assert '"kind":"selling","crate":20,"price_per_crate":4800' in reply["text"]
     with pytest.raises(ValueError, match="feeding|selling|kind"):
         read_draft(reply["text"])
+
+
+def test_the_reading_after_the_message_named_the_fields_differs_from_the_fixture_in_one_field():
+    """The same model and message, read again once the message listed the kinds and fields:
+    our names throughout. It also gave the feed the pen of the deaths, which the report does
+    not state ("12 birds die for pen 3, we use 4 bag feed")."""
+    replies = json.loads((Path(__file__).parent / "portal_readings.json").read_text())["replies"]
+    reply = next(r for r in replies if r["id"] == "read-m01-7416735c")
+    fixture = next(f for f in load_fixtures() if f["id"] == "m01")
+    draft = read_draft(reply["text"])
+    expected = ReportDraft(events=[Event(**event) for event in fixture["events"]])
+    assert differences(draft, expected) == ["feed pen: first reading 3, second reading None"]
+    assert problems(draft) == [] and ungrounded(draft, fixture["text"]) == []

@@ -85,6 +85,19 @@ def test_the_message_names_every_kind_and_field_after_the_report():
         assert '{"events": [' in tail.splitlines()[-1]
 
 
+def test_the_message_says_which_fields_are_given_only_when_the_report_states_them():
+    """The first reading under the message that lists the fields put the pen of the deaths on
+    the feed as well. The instructions say "pen if stated"; the list in the message did not."""
+    for name in ("read", "second_read"):
+        tail = message_for(name, "x").split("End of report.")[1]
+        lines = {line.split('"')[3]: line for line in tail.splitlines() if line.startswith('{"kind"')}
+        assert set(lines) == set(KINDS)
+        assert "only if" in lines["feed"].split('"pen"')[1]
+        assert "only if" in lines["collection"].split('"pen"')[1]
+        assert "only if" in lines["sale"].split('"customer"')[1].split('"paid"')[0]
+        assert "only if" not in lines["mortality"] and "only if" not in lines["payment"]
+
+
 def test_no_example_a_reader_is_shown_is_the_reading_of_a_fixture():
     """An example that is also a fixture's answer would be scored as a right reading."""
     shown = " ".join([READER, SECOND_READER, message_for("read", "x"), message_for("second_read", "x")])

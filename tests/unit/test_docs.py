@@ -398,7 +398,8 @@ def test_the_portal_page_quotes_what_the_stopped_farm_runs_records_show():
     (row,) = _lines(PORTAL / "accuracy-first-stopped/rows.jsonl")
     assert (row["id"], row["outcome"], row["tries"]) == ("m01", "no_answer", 4)
     assert f"`{row['text']}`" in page
-    (reply,) = json.loads((ROOT / "tests/examples/portal_readings.json").read_text())["replies"]
+    replies = json.loads((ROOT / "tests/examples/portal_readings.json").read_text())["replies"]
+    reply = next(reply for reply in replies if reply["id"] == "read-m01-734e753d")
     assert f"`{reply['text'].removeprefix('openminion: ')}`" in page
     for name in ("feeding", "selling", "crate", "price_per_crate"):
         assert f'"{name}"' in reply["text"] and f"`{name}`" in page
